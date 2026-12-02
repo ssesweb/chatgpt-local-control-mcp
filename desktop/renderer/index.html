@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MCP 本地控制</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-frame">
+      <!-- Unified Top Drag Bar: Brand on left + Standard Min/Max/Close on right -->
+      <header class="win-dragbar">
+        <div class="win-brand">
+          <span class="win-brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="7 8 11 12 7 16"></polyline>
+              <line x1="13" y1="16" x2="17" y2="16"></line>
+            </svg>
+          </span>
+          <span class="win-brand-title">MCP 本地控制</span>
+        </div>
+
+        <div class="win-controls" id="winControls">
+          <button id="btnWinMin" type="button" class="win-btn" aria-label="最小化">
+            <span data-icon="minus"></span>
+          </button>
+          <button id="btnWinMax" type="button" class="win-btn" aria-label="最大化或还原">
+            <span data-icon="square"></span>
+          </button>
+          <button id="btnWinClose" type="button" class="win-btn is-close" aria-label="隐藏到托盘">
+            <span data-icon="close"></span>
+          </button>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <!-- Zone 1: Left Inset Rounded Vertical Rail (6 items matching sketch) -->
+        <aside class="rail" aria-label="主导航">
+          <button type="button" class="rail-item is-active" data-view="connect">
+            <span class="rail-icon" data-icon="power"></span>
+            <span>连接</span>
+          </button>
+          <button type="button" class="rail-item" data-view="perms">
+            <span class="rail-icon" data-icon="shield"></span>
+            <span>权限</span>
+          </button>
+          <button type="button" class="rail-item" data-view="dirs">
+            <span class="rail-icon" data-icon="folder"></span>
+            <span>目录</span>
+          </button>
+          <button type="button" class="rail-item" data-view="guide">
+            <span class="rail-icon" data-icon="note"></span>
+            <span>引导</span>
+          </button>
+          <button type="button" class="rail-item" data-view="logs">
+            <span class="rail-icon" data-icon="terminal"></span>
+            <span>日志</span>
+          </button>
+
+          <div class="rail-bottom">
+            <button id="btnQuickTheme" type="button" class="rail-item is-compact" title="切换深浅色">
+              <span class="rail-icon" data-icon="sun"></span>
+              <span id="quickThemeLabel">深色</span>
+            </button>
+            <button type="button" class="rail-item is-compact" data-view="settings" title="偏好设置">
+              <span class="rail-icon" data-icon="sliders"></span>
+              <span>设置</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Main Stage Area -->
+        <main class="stage">
+          <!-- Page 1: Connect (Center Giant Circle + Right Floating Capsules) -->
+          <section id="view-connect" class="page is-active">
+            <div class="launch-canvas">
+              <!-- Zone 2: Center Giant Circular Dial with Frpc-style calm orbital aura -->
+              <div class="center-orb-zone">
+                <div id="orbStage" class="orb-stage">
+                  <span class="orb-aura orb-aura-1" aria-hidden="true"></span>
+                  <span class="orb-aura orb-aura-2" aria-hidden="true"></span>
+                  <span class="orb-aura orb-aura-3" aria-hidden="true"></span>
+                  <button id="btnGiantOrb" type="button" class="giant-orb" aria-label="开启或断开连接">
+                    <span class="orb-halo" aria-hidden="true"></span>
+                    <span class="orb-spinner" aria-hidden="true"></span>
+                    <span id="orbIcon" class="orb-glyph" data-icon="power"></span>
+                    <span id="orbLabel" class="orb-label">开启连接</span>
+                    <span id="orbHint" class="orb-hint">未连接</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Zone 3: Right Aligned Info Column (Zero floating pills, strictly aligned to orb) -->
+              <div class="right-info-col">
+                <div id="topRightBox" class="info-row is-head">
+                  <div class="info-col">
+                    <span id="tunnelCapsuleMeta" class="info-kicker">通道类型</span>
+                    <select id="selectTunnelProvider" class="provider-select" aria-label="选择隧道通道">
+                      <option value="cloudflare_auth">Cloudflare 账号授权</option>
+                      <option value="localhost_run">localhost.run (SSH 临时)</option>
+                      <option value="cloudflare_quick">Cloudflare 临时隧道</option>
+                    </select>
+                    <span id="tunnelCapsuleText" class="info-mono hidden"></span>
+                  </div>
+                  <button id="btnCopyCapsule" type="button" class="copy-btn hidden">复制</button>
+                </div>
+
+                <label class="info-row is-toggle">
+                  <span class="info-label">文件写入</span>
+                  <input id="swWrite" type="checkbox" class="switch" />
+                </label>
+                <label class="info-row is-toggle">
+                  <span class="info-label">命令执行</span>
+                  <input id="swShell" type="checkbox" class="switch" />
+                </label>
+                <label class="info-row is-toggle">
+                  <span class="info-label">截屏与键鼠</span>
+                  <input id="swScreen" type="checkbox" class="switch" />
+                </label>
+                <button type="button" class="info-row is-link" data-jump="dirs">
+                  <span class="info-label">授权目录</span>
+                  <span class="info-val">
+                    <span id="chipDirsText" class="info-mono-sm">3 个目录</span>
+                    <span class="row-arrow" data-icon="chevronRight"></span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Page 2: Permissions (Clean Spacious Direct Page) -->
+          <section id="view-perms" class="page page-pane">
+            <div class="pane-head">
+              <h2>默认与实时权限</h2>
+            </div>
+            <div id="pagePermList" class="card-stack"></div>
+          </section>
+
+          <!-- Page 3: Allowed Directories -->
+          <section id="view-dirs" class="page page-pane">
+            <div class="pane-head">
+              <h2>授权访问目录</h2>
+              <button id="btnAddRootDir" type="button" class="ghost-btn">添加目录</button>
+            </div>
+            <div id="rootsList" class="card-stack"></div>
+          </section>
+
+          <!-- Page 4: GUIDE.md (Spacious Full Page, Custom Thin Scrollbar) -->
+          <section id="view-guide" class="page page-pane">
+            <div class="pane-head">
+              <h2>连接首步引导 (GUIDE.md)</h2>
+              <button id="btnSaveGuide" type="button" class="ghost-btn">保存</button>
+            </div>
+            <textarea
+              id="textareaGuide"
+              class="clean-textarea"
+              spellcheck="false"
+              placeholder="每行一条连接后自动下发给模型的引导规则"
+            ></textarea>
+          </section>
+
+          <!-- Page 5: Terminal Logs -->
+          <section id="view-logs" class="page page-pane">
+            <div class="log-head">
+              <div class="seg-group" id="logSourceGroup">
+                <button type="button" class="seg-item is-active" data-source="audit">调用</button>
+                <button type="button" class="seg-item" data-source="tunnel">隧道</button>
+                <button type="button" class="seg-item" data-source="backend">服务</button>
+              </div>
+              <input id="inputLogSearch" type="search" class="log-filter" placeholder="筛选" />
+              <div class="log-head-ops">
+                <button id="btnCopyLogs" type="button" class="text-op">复制</button>
+                <button id="btnClearLogs" type="button" class="text-op">清空</button>
+                <button id="btnOpenLogDir" type="button" class="text-op">目录</button>
+              </div>
+            </div>
+
+            <div class="terminal-card">
+              <div id="logFollowHint" class="follow-tag hidden">
+                <span>已暂停贴底</span>
+                <button id="btnResumeTail" type="button">最新</button>
+              </div>
+              <div id="logScrollBody" class="terminal-body"></div>
+            </div>
+          </section>
+
+          <!-- Page 6: Preferences (No Cramped Modal!) -->
+          <section id="view-settings" class="page page-pane">
+            <div class="pane-head">
+              <h2>偏好设置</h2>
+            </div>
+            <div class="card-stack">
+              <div class="row-card">
+                <span>Cloudflare 浏览器授权</span>
+                <div class="row-ops">
+                  <span id="cfAuthStatusText" class="info-mono-sm">未授权</span>
+                  <button id="btnCfAuthLogin" type="button" class="ghost-btn">授权登录</button>
+                </div>
+              </div>
+              <div class="row-card">
+                <span>Cloudflare 绑定域名</span>
+                <input id="inputCfAuthHost" type="text" class="inline-input" placeholder="mcp.你的域名.com" />
+              </div>
+              <label class="row-card">
+                <span>每次开启连接自动换新密钥</span>
+                <input id="chkRotateKey" type="checkbox" class="switch" />
+              </label>
+              <label class="row-card">
+                <span>登录系统时开机自启</span>
+                <input id="chkLaunchAtStartup" type="checkbox" class="switch" />
+              </label>
+              <label class="row-card">
+                <span>启动时静默驻留托盘</span>
+                <input id="chkSilentStartup" type="checkbox" class="switch" />
+              </label>
+              <div class="row-card">
+                <span>界面外观</span>
+                <div class="seg-group" id="prefThemeGroup">
+                  <button type="button" class="seg-item" data-theme="auto">自动</button>
+                  <button type="button" class="seg-item" data-theme="light">浅色</button>
+                  <button type="button" class="seg-item" data-theme="dark">深色</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <!-- Clean Pre-Connect Permission Confirmation Dialog (Zero top-right white glitch!) -->
+      <div id="preConnectScrim" class="modal-scrim">
+        <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirmDialogTitle">
+          <div class="confirm-head">
+            <h3 id="confirmDialogTitle">确认本次开启权限</h3>
+            <button id="btnCloseConfirm" type="button" class="win-btn" aria-label="关闭">
+              <span data-icon="close"></span>
+            </button>
+          </div>
+
+          <div id="confirmPermRows" class="confirm-rows"></div>
+
+          <div class="confirm-foot">
+            <button id="btnCancelConfirm" type="button" class="dialog-btn is-muted">取消</button>
+            <button id="btnStartConfirm" type="button" class="dialog-btn is-solid">确认并开启</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="toastStack" class="toast-layer" aria-live="polite"></div>
+    </div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

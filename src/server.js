@@ -10,7 +10,7 @@ import {
   writeFile,
   appendFile,
 } from "node:fs/promises";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,20 +19,26 @@ import { promisify } from "node:util";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import dotenv from "dotenv";
 import "dotenv/config";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 
 const execFileAsync = promisify(execFile);
+process.stdout?.on?.("error", () => {});
+process.stderr?.on?.("error", () => {});
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = (process.env.HOST ?? "127.0.0.1").trim() || "127.0.0.1";
 const MCP_PATH = process.env.MCP_PATH ?? "/mcp";
-const PUBLIC_MCP_URL = (process.env.PUBLIC_MCP_URL ?? "").trim();
-const QUICK_TUNNEL = process.env.TUNNEL_MODE === "cloudflare";
+let PUBLIC_MCP_URL = (process.env.PUBLIC_MCP_URL ?? "").trim();
+let QUICK_TUNNEL = process.env.TUNNEL_MODE === "cloudflare";
 const STARTED_AT = new Date();
 const CWD = process.cwd();
 const PLATFORM = os.platform();
+const ENV_FILE_PATH = process.env.DOTENV_CONFIG_PATH
+  ? path.resolve(CWD, process.env.DOTENV_CONFIG_PATH)
+  : path.join(CWD, ".env");
 const NO_AUTH_SECURITY_SCHEMES = [{ type: "noauth" }];
 const CONTROL_SECURITY_SCHEMES = [{ type: "oauth2", scopes: ["local.control"] }];
 const OAUTH_SCOPES = ["local.read", "local.control"];
@@ -87,7 +93,7 @@ async function resolveSecretKey() {
   return generated;
 }
 
-const SECRET_KEY = await resolveSecretKey();
+let SECRET_KEY = await resolveSecretKey();
 
 function platformLabel() {
   if (PLATFORM === "darwin") return "Mac";
@@ -103,8 +109,8 @@ function expandHome(inputPath) {
   return inputPath;
 }
 
-function parseAllowedRoots() {
-  const raw = process.env.LOCAL_CONTROL_ROOTS?.trim();
+function parseAllowedRoots(rawValue = process.env.LOCAL_CONTROL_ROOTS) {
+  const raw = rawValue?.trim();
   const roots = raw ? raw.split(path.delimiter) : [CWD];
 
   return roots
@@ -113,7 +119,49 @@ function parseAllowedRoots() {
     .map((root) => realpathSync(root));
 }
 
-const ALLOWED_ROOTS = parseAllowedRoots();
+let ALLOWED_ROOTS = parseAllowedRoots();
+let lastEnvMtimeMs = -1;
+let lastEnvCheckAt = 0;
+
+function reloadRuntimeConfigFromEnv({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && now - lastEnvCheckAt < 300) return false;
+  lastEnvCheckAt = now;
+  try {
+    if (!existsSync(ENV_FILE_PATH)) return false;
+    const statInfo = statSync(ENV_FILE_PATH);
+    if (!force && statInfo.mtimeMs === lastEnvMtimeMs) return false;
+    lastEnvMtimeMs = statInfo.mtimeMs;
+    const parsed = dotenv.parse(readFileSync(ENV_FILE_PATH, "utf8"));
+    const pick = (key) => (Object.prototype.hasOwnProperty.call(parsed, key) ? parsed[key] : process.env[key]);
+
+    CONFIG.allowWrites = pick("ALLOW_WRITES") === "1";
+    CONFIG.allowShell = pick("ALLOW_SHELL") === "1";
+    CONFIG.allowUnsafeShell = pick("ALLOW_UNSAFE_SHELL") === "1";
+    CONFIG.allowScreenshot = pick("ALLOW_SCREENSHOT") === "1";
+    CONFIG.allowOpen = pick("ALLOW_OPEN") === "1";
+    CONFIG.allowAppleScript = (pick("ALLOW_APPLESCRIPT") ?? (PLATFORM === "darwin" ? "1" : "0")) === "1";
+    CONFIG.allowGui = pick("ALLOW_GUI") === "1";
+    CONFIG.controlPin = pick("LOCAL_CONTROL_PIN") ?? "";
+    CONFIG.requireOAuthApprovalPin = pick("OAUTH_REQUIRE_APPROVAL_PIN") === "1";
+    CONFIG.oauthTokenTtlSeconds = Number(pick("OAUTH_TOKEN_TTL_SECONDS") ?? 24 * 60 * 60);
+    CONFIG.maxCommandOutputChars = Number(pick("MAX_COMMAND_OUTPUT_CHARS") ?? 20_000);
+    CONFIG.maxReadBytes = Number(pick("MAX_READ_BYTES") ?? 262_144);
+    CONFIG.maxDirectoryEntries = Number(pick("MAX_DIRECTORY_ENTRIES") ?? 300);
+    CONFIG.commandTimeoutMs = Number(pick("COMMAND_TIMEOUT_MS") ?? 15_000);
+
+    PUBLIC_MCP_URL = String(pick("PUBLIC_MCP_URL") ?? "").trim();
+    QUICK_TUNNEL = String(pick("TUNNEL_MODE") ?? "").trim() === "cloudflare";
+    ALLOWED_ROOTS = parseAllowedRoots(pick("LOCAL_CONTROL_ROOTS"));
+    const nextKey = String(pick("SECRET_KEY") ?? "").trim();
+    if (nextKey) SECRET_KEY = nextKey;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+reloadRuntimeConfigFromEnv({ force: true });
 
 function isPathInside(root, candidate) {
   const relative = path.relative(root, candidate);
@@ -204,13 +252,71 @@ function asError(error) {
   };
 }
 
+const RECENT_AUDIT_LIMIT = 200;
+const RECENT_AUDIT_EVENTS = [];
+const ADMIN_SSE_CLIENTS = new Set();
+
+function loadInitialAuditEvents() {
+  try {
+    const auditFile = path.join(AUDIT_DIR, "events.jsonl");
+    if (!existsSync(auditFile)) return;
+    const lines = readFileSync(auditFile, "utf8")
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .slice(-RECENT_AUDIT_LIMIT);
+    for (const line of lines) {
+      try {
+        RECENT_AUDIT_EVENTS.push(JSON.parse(line));
+      } catch {
+        // Ignore malformed historical lines.
+      }
+    }
+  } catch {
+    // Ignore initial audit read failures.
+  }
+}
+
+loadInitialAuditEvents();
+
+function pushAuditEventToMemory(entry) {
+  RECENT_AUDIT_EVENTS.push(entry);
+  if (RECENT_AUDIT_EVENTS.length > RECENT_AUDIT_LIMIT) {
+    RECENT_AUDIT_EVENTS.splice(0, RECENT_AUDIT_EVENTS.length - RECENT_AUDIT_LIMIT);
+  }
+  const payload = `data: ${JSON.stringify(entry)}\n\n`;
+  for (const client of ADMIN_SSE_CLIENTS) {
+    try {
+      client.write(payload);
+    } catch {
+      ADMIN_SSE_CLIENTS.delete(client);
+    }
+  }
+}
+
 async function audit(event) {
   await mkdir(AUDIT_DIR, { recursive: true });
   const entry = {
     time: new Date().toISOString(),
+    status: "ok",
     ...event,
   };
+  pushAuditEventToMemory(entry);
   await appendFile(path.join(AUDIT_DIR, "events.jsonl"), `${JSON.stringify(entry)}\n`, "utf8");
+}
+
+function isDirectLoopbackRequest(req) {
+  const addr = String(req.socket?.remoteAddress ?? "");
+  const isLocalAddr = addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+  if (!isLocalAddr) return false;
+  if (
+    req.headers["cf-connecting-ip"] ||
+    req.headers["x-forwarded-for"] ||
+    req.headers["x-real-ip"] ||
+    req.headers["forwarded"]
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function bearerTokenFromRequest(req) {
@@ -1195,7 +1301,9 @@ const TOOL_DESCRIPTORS = [
   },
 ];
 
-const GUIDE_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "GUIDE.md");
+const GUIDE_FILE =
+  (process.env.MCP_GUIDE_FILE || "").trim() ||
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "GUIDE.md");
 
 function loadGuideHints() {
   // 用户可在项目根目录放 GUIDE.md 自定义引导（每行一条），每次调用实时读取，无需重启
@@ -1391,6 +1499,7 @@ Working practices:
 
         const entries = [];
         await listDirectoryRecursive(root, depth, includeHidden, entries);
+        await audit({ tool: "list_directory", path: root, entries: entries.length, depth });
         return asTextResult({
           root,
           entries,
@@ -2053,8 +2162,84 @@ const httpServer = createServer(async (req, res) => {
     return;
   }
 
+  reloadRuntimeConfigFromEnv();
   const url = new URL(req.url, `http://${req.headers.host ?? `localhost:${PORT}`}`);
-  console.log(`${new Date().toISOString()} ${req.method} ${url.pathname}`);
+  if (!url.pathname.startsWith("/__local_admin/")) {
+    console.log(`${new Date().toISOString()} ${req.method} ${url.pathname}`);
+  }
+
+  if (url.pathname.startsWith("/__local_admin/")) {
+    if (!isDirectLoopbackRequest(req)) {
+      res.writeHead(404).end("Not Found");
+      return;
+    }
+    if (!SECRET_KEY || secretKeyFromRequest(req, url) !== SECRET_KEY) {
+      sendJson(res, 401, { error: "Local admin requires secret key." });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/__local_admin/reload") {
+      const reloaded = reloadRuntimeConfigFromEnv({ force: true });
+      sendJson(res, 200, {
+        ok: true,
+        reloaded,
+        port: PORT,
+        allowedRoots: ALLOWED_ROOTS,
+        publicMcpUrl: PUBLIC_MCP_URL,
+        quickTunnel: QUICK_TUNNEL,
+        capabilities: {
+          writes: CONFIG.allowWrites,
+          shell: CONFIG.allowShell,
+          unsafeShell: CONFIG.allowUnsafeShell,
+          screenshot: CONFIG.allowScreenshot,
+          open: CONFIG.allowOpen,
+          appleScript: CONFIG.allowAppleScript,
+          gui: CONFIG.allowGui,
+        },
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/__local_admin/state") {
+      sendJson(res, 200, {
+        ok: true,
+        pid: process.pid,
+        port: PORT,
+        host: HOST,
+        mcpPath: MCP_PATH,
+        startedAt: STARTED_AT.toISOString(),
+        uptimeSeconds: Math.round(process.uptime()),
+        allowedRoots: ALLOWED_ROOTS,
+        publicMcpUrl: PUBLIC_MCP_URL,
+        quickTunnel: QUICK_TUNNEL,
+        guideHints: loadGuideHints(),
+        capabilities: {
+          writes: CONFIG.allowWrites,
+          shell: CONFIG.allowShell,
+          unsafeShell: CONFIG.allowUnsafeShell,
+          screenshot: CONFIG.allowScreenshot,
+          open: CONFIG.allowOpen,
+          appleScript: CONFIG.allowAppleScript,
+          gui: CONFIG.allowGui,
+        },
+        recentEvents: RECENT_AUDIT_EVENTS.slice(-100),
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/__local_admin/events") {
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      });
+      res.write(`data: ${JSON.stringify({ type: "connected", time: new Date().toISOString() })}\n\n`);
+      ADMIN_SSE_CLIENTS.add(res);
+      req.on("close", () => {
+        ADMIN_SSE_CLIENTS.delete(res);
+      });
+      return;
+    }
+    res.writeHead(404).end("Not Found");
+    return;
+  }
 
   if (
     req.method === "OPTIONS" &&

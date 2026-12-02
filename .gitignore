@@ -4,6 +4,9 @@ node_modules/
 .mcp-logs/
 .mcp-audit/
 .mcp-artifacts/
+.desktop-runtime/
+dist-release/
+desktop/renderer-dist/
 npm-debug.log*
 .env.*
 !.env.example
