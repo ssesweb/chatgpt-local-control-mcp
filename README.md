@@ -1,99 +1,73 @@
-# ChatGPT Local Control MCP
+# MCP 本地控制
 
-让 ChatGPT 通过 MCP Connector 控制这台电脑：读写文件、运行命令、截屏、打开应用、鼠标键盘操作、代码诊断。
+让 ChatGPT、Gemini 等支持 MCP（Model Context Protocol）的客户端，通过可控权限安全访问本机文件、终端与桌面。
 
-## 快速开始
+`v0.2.0` · [下载安装包](#下载) · [快速使用](#快速使用) · [更新日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.2.0)
 
-root@device:/#
+<br>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-win-connected.jpg" width="820" alt="Windows 已连接状态" />
+</p>
+<p align="center"><sub>Windows · 智能路由已连接（连接密钥默认掩码保护）</sub></p>
+
+<br>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-mac-standby.jpg" width="820" alt="macOS 桌面端与顶部菜单栏常驻" />
+</p>
+<p align="center"><sub>macOS · 原生 Apple Silicon 桌面端与菜单栏常驻</sub></p>
+
+<br>
+
+## 下载
+
+安装包内置 Node 运行时与隧道组件（`ssh` / `cloudflared`），无需额外配置环境。
+
+| 平台 | 类型 | 版本 | 下载 |
+| :--- | :--- | :--- | :--- |
+| Windows x64 | 安装版（MSI） | v0.2.0 | [MCP-Local-Control-0.2.0-win-x64.msi](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-win-x64.msi) |
+| Windows x64 | 绿色便携版（ZIP） | v0.2.0 | [MCP-Local-Control-0.2.0-win-x64-portable.zip](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-win-x64-portable.zip) |
+| macOS Apple Silicon (M1–M4) | 安装镜像（DMG） | v0.2.0 | [MCP-Local-Control-0.2.0-mac-arm64.dmg](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-mac-arm64.dmg) |
+
+- **Windows 安装版**：数据保存于 `%APPDATA%\MCP 本地控制`；**便携版**：解压即用，数据独立保存于同级 `data/` 目录。
+- **macOS**：打开 DMG 后拖入「应用程序」；首次启动如遇未签名提示，在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+
+<br>
+
+## 快速使用
+
+1. 启动 **MCP 本地控制**，点击中心圆环 **开启连接**。默认「智能路由」自动择优建隧道，并在断线时切备重连。
+2. 点击 **复制完整地址**，填入 ChatGPT / Gemini 自定义 MCP 连接器（认证选 `No authentication`，密钥已附带在地址中）。
+3. 关闭主窗口默认进入轻量模式：释放前端内存，后台保持服务、公网隧道与托盘/菜单栏在线。
+
+<br>
+
+## 核心能力
+
+- **智能隧道路由**：支持 Cloudflare 授权固定域名、Tunnl.gg、localhost.run 与 Cloudflare 临时隧道，自动择优并指数退避重连。
+- **细粒度权限与目录控制**：文件写入、命令执行、截屏与键鼠开关实时热生效，支持多目录白名单管理。
+- **密钥与审计保护**：连接地址默认掩码防偷窥，支持固定密钥（≥8 位）或每次连接自动轮换短密钥，高权限调用全量写入本地审计日志。
+- **本地 AI 工具引导**：支持编辑 `GUIDE.md` 连接引导，并自动发现本机 Codex、Claude Code、Cursor、Gemini 等目录一键接入。
+- **内置工具**：状态检查、目录浏览、文件读写、代码诊断（`tsc` / `ESLint` / `ruff`）、终端命令、截屏、打开应用、Windows 键鼠操作与 macOS AppleScript。
+
+<br>
+
+## 从源码运行
+
+需要 Node.js 20+。
+
 ```bash
 npm install
-npm start
+npm run desktop:ui
+npm run desktop
 ```
 
-首次运行自动进入配置向导。快速开启默认允许访问用户主目录、开启本平台支持的高权限能力并生成 UUID 密钥, Mac 同时开启 AppleScript。向导会让你选择接入方式:
+- 仅运行命令行服务：`npm start`（配置项见 `.env.example`）
+- 构建桌面发布包：Windows 执行 `npm run desktop:release`，macOS 执行 `npm run desktop:release-mac`
 
-- `cloudflare` (默认): 自动启动 Cloudflare 临时隧道, 无需填写域名。服务仍监听 `127.0.0.1`, 隧道提供公网 HTTPS 入口, 所有业务请求必须携带密钥。
-- `manual`: 输入已配置好的完整 HTTPS MCP 地址, 例如 `https://mcp.example.com/mcp`。程序不会替你创建域名或反向代理。
-- `local`: 仅启动本地服务, 不提供可供 ChatGPT 官网连接的公网地址。
+<br>
 
-Cloudflare 模式会先验证公网 MCP 连接、工具列表和状态调用, 成功后才输出:
+## 安全说明
 
-root@device:/#
-```text
-ChatGPT connector URL: https://<temporary-name>.trycloudflare.com/mcp?secret-key=<your-secret-key>
-```
-
-保持终端运行; Ctrl+C 会停止服务与自动启动的隧道。临时地址重启后可能变化, 需要更新 ChatGPT 连接器地址。长期使用建议配置固定域名的 Cloudflare Tunnel 或 HTTPS 反向代理, 在向导中选择 `manual`。
-
-重新配置使用 `npm run setup`, 然后 `npm start`。已有 `.env` 不会自动迁移; 要启用自动隧道, 请重新配置或设 `TUNNEL_MODE=cloudflare`。`npm run tunnel` 可单独启动隧道, 但本地服务必须已按该模式重启。
-
-## 接入 ChatGPT
-
-在 ChatGPT 官网的自定义 MCP 连接器入口填写完整带密钥 URL, Authentication 选择 `No authentication` (密钥已在 URL 中)。需要账号具有自定义 MCP 连接器功能。程序验证的是公网 MCP 协议连通性, 不代表已替你完成 ChatGPT 官网添加连接器。
-
-首次使用需要允许下载 cloudflared, 并确保网络可连接 Cloudflare。下载或隧道验证失败会报错, 不会输出已就绪的 Connector URL。若日志出现 `_v2-origintunneld._tcp.argotunnel.com` 查询失败, 请检查网络 DNS; 详细日志位于 `.mcp-logs/cloudflared-tunnel.log`。
-
-[Cloudflare 临时隧道](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)用于测试, 不保证可用性且不支持 SSE; 本项目使用 Streamable HTTP 的 JSON 响应模式。
-
-## 工具
-
-- `computer_status` / `list_directory` / `read_file`：状态与只读文件访问; Cloudflare 临时隧道模式需要密钥, 其他模式维持原有只读免授权行为
-- `code_diagnostics`：运行 tsc / ESLint / ruff，返回问题面板式结构化诊断
-- `write_file` / `run_command` / `run_powershell` / `take_screenshot` / `open_target` / `run_applescript` / `move_mouse` / `mouse_click` / `press_keys` / `type_text` / `get_cursor_position`：高权限工具，凭密钥或 OAuth `local.control` 使用
-
-## 配置
-
-完整项见 `.env.example`。`TUNNEL_MODE` 可选 `cloudflare`、`manual`、`local`; `PUBLIC_MCP_URL` 用于已有固定 HTTPS 地址。多目录在 Mac/Linux 上用冒号分隔, Windows 用分号分隔。常用配置如下:
-
-root@device:/#
-```env
-LOCAL_CONTROL_ROOTS=C:\Users\you
-ALLOW_WRITES=1
-SECRET_KEY=<uuid>
-PUBLIC_MCP_URL=https://your-domain.example/mcp   # 启动时打印 Connector URL 用
-HOST=127.0.0.1
-```
-
-## 安全
-
-带 `secret-key` 的 URL 等于本机完整控制权，只发给可信客户端。高权限调用全部记录在 `.mcp-audit/events.jsonl`。
-
-## macOS
-
-需要 Node.js 20+。Mac 首次快速配置默认开启 AppleScript; 未设置 `ALLOW_APPLESCRIPT` 时也默认开启, 显式设为 `0` 可禁用。已有 `.env` 若为 `0`, 需改为 `1` 或重新运行配置向导。
-
-AppleScript 操作应用界面时, 请在系统设置 > 隐私与安全性中为启动服务的应用授予所需的自动化、辅助功能权限; 截图需要屏幕录制权限。MCP 密钥授权不替代 macOS 系统授权, 系统弹窗需要用户确认。
-
-`move_mouse`、`mouse_click`、`press_keys`、`type_text`、`get_cursor_position` 目前仅支持 Windows; Mac 应用自动化使用 `run_applescript`。
-
-## macOS 菜单栏控制中心 App
-
-`app/` 内提供一个常驻菜单栏的中文控制中心 `MCP本地控制.app`（Swift 编写，源码见 `app/menubar/main.swift`）：
-
-- 启动 App 会幂等拉起 MCP 服务与 Cloudflare 隧道（已运行则跳过），并常驻菜单栏；
-- 图标实时显示状态（● 绿 = 全部正常，◐ 橙 = 部分运行，○ 灰 = 全部停止），每 5 秒刷新；
-- 菜单内可一键复制连接器 URL（含密钥）、查看脱敏 URL；
-- 可直接开关写文件 / 命令执行 / 截屏 / 打开应用 / AppleScript / 鼠标键盘等权限，点击即改写 `.env` 并自动重启服务生效；
-- 提供重启服务、停止服务与隧道、打开日志与项目文件夹等快捷操作。
-
-从源码构建：
-
-root@device:/#
-```bash
-cd app && swiftc menubar/main.swift -o /tmp/mcp-menubar
-```
-
-然后把二进制放进 `MCP本地控制.app/Contents/MacOS/mcp-menubar`（`Info.plist` 中 `CFBundleExecutable` 需与之对应），再将整个 `.app` 拷贝到 `/Applications`。服务与隧道的启动日志位于 `.mcp-logs/app-server.log` 与 `.mcp-logs/app-tunnel.log`。
-
-## Windows 托盘控制中心（amd64）
-
-`app/windows/` 提供功能对等的任务栏托盘控制中心（中文界面），源码单文件 `mcp-tray.cs`，在目标 Windows 机器上用**系统自带**的 .NET Framework 编译器现场编译，无需安装 SDK：
-
-root@device:/#
-```bat
-cd app\windows
-setup-tunnel.bat   && rem 一次性: 登录 Cloudflare、建隧道、绑子域、写配置、改 .env
-install.bat        && rem 编译 MCP本地控制.exe、建桌面快捷方式、可选开机自启、启动
-```
-
-托盘菜单支持复制连接器 URL、权限开关（自动改 `.env` 并重启服务）、重启/停止服务与隧道、打开日志与项目文件夹；图标颜色实时反映服务与隧道状态。详见 `app/windows/README-WIN.md`。
+带 `secret-key` 的地址等同本机控制权限，仅用于本人可信客户端。macOS 截屏与 AppleScript 自动化需在「系统设置 → 隐私与安全性」中授予对应系统权限。
