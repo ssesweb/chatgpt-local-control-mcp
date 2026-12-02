@@ -1,16 +1,16 @@
 {
-  "version": "0.2.1",
+  "version": "0.3.0",
   "releasedAt": "2026-12-03",
   "releasePage": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/latest",
   "notes": [
-    "修复 Cloudflare 自定义命名隧道复用与 UDP/QUIC 超时问题，统一走 HTTP/2（TCP 443）并支持多设备防撞名",
-    "修复无状态模式下 GET /mcp 挂起触发 context canceled 的协议问题，按 MCP 规范返回 405",
-    "新增「04 引导」设备名称自定义（留空自动引用本机主机名，不再在 Gemini 等客户端显示 Chatgpt 前缀）",
-    "移除点击中心圆环后的冗余权限确认弹窗，真正一键直连"
+    "新增跨智能体本地中心通讯录、异步任务路由与双模通知（agent_list / agent_register / agent_dispatch / agent_result / agent_notify）",
+    "内部任务句柄与五态状态机（working / input_required / completed / failed / cancelled）对齐 MCP 2026-07-28 Tasks 扩展，支持多实例互调与未读信箱 Piggyback 提醒",
+    "支持自动发现与适配 Antigravity（agentapi）、Codex CLI、Claude Code 与 Gemini CLI，并支持自定义智能体登记与 TTL 过期清理",
+    "新增自定义 FRP（frpc）隧道渠道并纳入智能路由，提供免手写 TOML 配置表单、一键导入本机 Frpc-Desktop 服务端配置及 frpc 自动管理"
   ],
   "downloads": {
-    "winMsi": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-win-x64.msi",
-    "winPortable": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-win-x64-portable.zip",
-    "macDmg": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-mac-arm64.dmg"
+    "winMsi": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.3.0/MCP-Local-Control-0.3.0-win-x64.msi",
+    "winPortable": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.3.0/MCP-Local-Control-0.3.0-win-x64-portable.zip",
+    "macDmg": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.3.0/MCP-Local-Control-0.3.0-mac-arm64.dmg"
   }
 }

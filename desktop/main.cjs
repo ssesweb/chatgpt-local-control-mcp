@@ -445,6 +445,8 @@ class McpDesktopApplication {
           return this.runtime.saveGuideContent(payload.content);
         case "discoverLocalTools":
           return this.runtime.discoverLocalTools();
+        case "importLocalFrpcConfig":
+          return this.runtime.importLocalFrpcConfig();
         case "checkUpdates":
           return await this.runtime.checkForUpdates({ silent: false });
         case "openExternalUrl": {

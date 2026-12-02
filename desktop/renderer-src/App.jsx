@@ -66,6 +66,7 @@ function getPermDefs(platform) {
       ? { key: "ALLOW_APPLESCRIPT", title: "AppleScript 自动化", code: "OS.AS" }
       : { key: "ALLOW_GUI", title: "键鼠控制", code: "UI.HID" }
   );
+  list.push({ key: "ALLOW_AGENTS", title: "智能体调度与通知", code: "AG.HUB" });
   return list;
 }
 
@@ -100,6 +101,12 @@ const TUNNEL_PROVIDERS = [
     short: "固定域名 · 0限流",
     meta: "需自有域名",
   },
+  {
+    id: "frp_custom",
+    name: "自定义 FRP",
+    short: "自建 frps · 稳",
+    meta: "frpc · 固定入口",
+  },
 ];
 
 const GUIDE_QUICK_CHIPS = [
@@ -119,6 +126,17 @@ export default function App() {
   const [deviceNameDraft, setDeviceNameDraft] = useState("");
   const [cfHostDraft, setCfHostDraft] = useState("");
   const [secretDraft, setSecretDraft] = useState("");
+  const [frpDraft, setFrpDraft] = useState({
+    frpServerAddr: "",
+    frpServerPort: "7000",
+    frpAuthToken: "",
+    frpProxyType: "http",
+    frpRemotePort: "",
+    frpCustomDomain: "",
+    frpSubdomain: "",
+    frpPublicUrl: "",
+  });
+  const [showFrpToken, setShowFrpToken] = useState(false);
   const [cfAuthorizing, setCfAuthorizing] = useState(false);
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [showUrlSecret, setShowUrlSecret] = useState(false);
@@ -228,6 +246,16 @@ export default function App() {
       setDeviceNameDraft(initState.settings?.deviceName || "");
       setCfHostDraft(initState.settings?.cfAuthHostname || "");
       setSecretDraft(initState.settings?.customSecretKey || "");
+      setFrpDraft({
+        frpServerAddr: initState.settings?.frpServerAddr || "",
+        frpServerPort: String(initState.settings?.frpServerPort || 7000),
+        frpAuthToken: initState.settings?.frpAuthToken || "",
+        frpProxyType: initState.settings?.frpProxyType || "http",
+        frpRemotePort: initState.settings?.frpRemotePort || "",
+        frpCustomDomain: initState.settings?.frpCustomDomain || "",
+        frpSubdomain: initState.settings?.frpSubdomain || "",
+        frpPublicUrl: initState.settings?.frpPublicUrl || "",
+      });
       setGuideText(guideResp.content || "");
       setDiscoveredSources(discResp?.sources || []);
     });
@@ -802,9 +830,9 @@ export default function App() {
                             />
                           </Button>
                         </PopoverTrigger>
-                        <PopoverContent align="end" side="bottom" sideOffset={8} className="w-[576px] overflow-hidden p-0">
-                          <div className="grid grid-cols-5 divide-x divide-border">
-                            {TUNNEL_PROVIDERS.map((p) => {
+                        <PopoverContent align="end" side="bottom" sideOffset={8} className="w-[528px] overflow-hidden p-0">
+                          <div className="grid grid-cols-3 border-collapse">
+                            {TUNNEL_PROVIDERS.map((p, idx) => {
                               const selected = curProvider === p.id;
                               return (
                                 <button
@@ -815,6 +843,8 @@ export default function App() {
                                     void updateSetting({ tunnelProvider: p.id });
                                   }}
                                   className={`relative flex cursor-pointer flex-col gap-2 px-3 py-3 text-left transition-colors outline-none ${
+                                    idx % 3 !== 0 ? "border-l border-border" : ""
+                                  } ${idx >= 3 ? "border-t border-border" : ""} ${
                                     selected
                                       ? "bg-foreground text-background dark:bg-[#00d2ff]/14 dark:text-foreground"
                                       : "bg-transparent hover:bg-muted/60"
@@ -1521,6 +1551,183 @@ export default function App() {
                         </Button>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                <div className="hg-panel flex flex-col divide-y divide-border px-4">
+                  <div className="flex h-12 items-center justify-between gap-3">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-[13px] font-medium text-foreground">自定义 FRP 隧道</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {state.settings.frpConfigured ? "READY" : "UNSET"}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={async () => {
+                        try {
+                          const found = await api.invoke("importLocalFrpcConfig");
+                          if (!found?.found) {
+                            pushToast("未检测到本机 Frpc-Desktop 配置", true);
+                            return;
+                          }
+                          const nextPatch = {
+                            frpServerAddr: found.serverAddr || "",
+                            frpServerPort: Number(found.serverPort) || 7000,
+                            frpAuthToken: found.authToken || "",
+                            frpUser: found.user || "",
+                            frpProtocol: found.protocol || "tcp",
+                            frpTlsEnable: Boolean(found.tlsEnable),
+                          };
+                          setFrpDraft((prev) => ({
+                            ...prev,
+                            frpServerAddr: nextPatch.frpServerAddr,
+                            frpServerPort: String(nextPatch.frpServerPort),
+                            frpAuthToken: nextPatch.frpAuthToken,
+                          }));
+                          await updateSetting(nextPatch);
+                          pushToast("已导入本机 Frpc 服务端配置");
+                        } catch (err) {
+                          pushToast(err.message || String(err), true);
+                        }
+                      }}
+                    >
+                      导入本机 Frpc
+                    </Button>
+                  </div>
+                  <div className="flex h-12 items-center justify-between gap-3">
+                    <span className="text-[13px] text-foreground">FRP 服务器与端口</span>
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        type="text"
+                        className="h-7 w-[166px] font-mono text-xs"
+                        placeholder="frp.example.com"
+                        value={frpDraft.frpServerAddr}
+                        onChange={(e) => setFrpDraft((p) => ({ ...p, frpServerAddr: e.target.value }))}
+                        onBlur={() => {
+                          const v = frpDraft.frpServerAddr.trim();
+                          if (v !== (state.settings.frpServerAddr || "")) {
+                            void updateSetting({ frpServerAddr: v });
+                            pushToast("FRP 服务器地址已保存");
+                          }
+                        }}
+                      />
+                      <Input
+                        type="text"
+                        className="h-7 w-[68px] font-mono text-xs"
+                        placeholder="7000"
+                        value={frpDraft.frpServerPort}
+                        onChange={(e) => setFrpDraft((p) => ({ ...p, frpServerPort: e.target.value }))}
+                        onBlur={() => {
+                          const n = parseInt(frpDraft.frpServerPort, 10) || 7000;
+                          if (n !== (state.settings.frpServerPort || 7000)) {
+                            void updateSetting({ frpServerPort: n });
+                            pushToast("FRP 端口已保存");
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex h-12 items-center justify-between gap-3">
+                    <span className="text-[13px] text-foreground">FRP 鉴权 Token</span>
+                    <div className="relative flex items-center">
+                      <Input
+                        type={showFrpToken ? "text" : "password"}
+                        className="h-7 w-[240px] pr-7 font-mono text-xs"
+                        placeholder="留空表示无 Token"
+                        value={frpDraft.frpAuthToken}
+                        onChange={(e) => setFrpDraft((p) => ({ ...p, frpAuthToken: e.target.value }))}
+                        onBlur={() => {
+                          const v = frpDraft.frpAuthToken.trim();
+                          if (v !== (state.settings.frpAuthToken || "")) {
+                            void updateSetting({ frpAuthToken: v });
+                            pushToast("FRP Token 已保存");
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                        aria-label={showFrpToken ? "隐藏 Token" : "显示 Token"}
+                        onClick={() => setShowFrpToken((v) => !v)}
+                      >
+                        {showFrpToken ? <Eye size={13} strokeWidth={1.8} /> : <EyeOff size={13} strokeWidth={1.8} />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex h-12 items-center justify-between gap-3">
+                    <span className="text-[13px] text-foreground">代理模式与映射</span>
+                    <div className="flex items-center gap-1.5">
+                      <div className="inline-flex border border-border bg-muted/40 p-0.5">
+                        {[
+                          { id: "http", label: "HTTP" },
+                          { id: "tcp", label: "TCP" },
+                        ].map((m) => (
+                          <Button
+                            key={m.id}
+                            type="button"
+                            variant={frpDraft.frpProxyType === m.id ? "default" : "ghost"}
+                            size="xs"
+                            onClick={() => {
+                              setFrpDraft((p) => ({ ...p, frpProxyType: m.id }));
+                              void updateSetting({ frpProxyType: m.id });
+                            }}
+                          >
+                            {m.label}
+                          </Button>
+                        ))}
+                      </div>
+                      {frpDraft.frpProxyType === "tcp" ? (
+                        <Input
+                          type="text"
+                          className="h-7 w-[144px] font-mono text-xs"
+                          placeholder="远端端口 如 18787"
+                          value={frpDraft.frpRemotePort}
+                          onChange={(e) => setFrpDraft((p) => ({ ...p, frpRemotePort: e.target.value }))}
+                          onBlur={() => {
+                            const v = frpDraft.frpRemotePort.trim();
+                            if (v !== (state.settings.frpRemotePort || "")) {
+                              void updateSetting({ frpRemotePort: v });
+                              pushToast("FRP 远端端口已保存");
+                            }
+                          }}
+                        />
+                      ) : (
+                        <Input
+                          type="text"
+                          className="h-7 w-[144px] font-mono text-xs"
+                          placeholder="绑定域名或子域"
+                          value={frpDraft.frpCustomDomain}
+                          onChange={(e) => setFrpDraft((p) => ({ ...p, frpCustomDomain: e.target.value }))}
+                          onBlur={() => {
+                            const v = frpDraft.frpCustomDomain.trim();
+                            if (v !== (state.settings.frpCustomDomain || "")) {
+                              void updateSetting({ frpCustomDomain: v });
+                              pushToast("FRP 代理域名已保存");
+                            }
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex h-12 items-center justify-between gap-3">
+                    <span className="text-[13px] text-foreground">公网 HTTPS 地址</span>
+                    <Input
+                      type="text"
+                      className="h-7 w-[240px] font-mono text-xs"
+                      placeholder="https://mcp.example.com"
+                      value={frpDraft.frpPublicUrl}
+                      onChange={(e) => setFrpDraft((p) => ({ ...p, frpPublicUrl: e.target.value }))}
+                      onBlur={() => {
+                        const v = frpDraft.frpPublicUrl.trim();
+                        if (v !== (state.settings.frpPublicUrl || "")) {
+                          void updateSetting({ frpPublicUrl: v });
+                          pushToast("公网访问地址已保存");
+                        }
+                      }}
+                    />
                   </div>
                 </div>
               </motion.section>

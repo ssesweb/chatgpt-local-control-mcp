@@ -2,7 +2,7 @@
 
 让 ChatGPT、Gemini 等支持 MCP（Model Context Protocol）的客户端，通过可控权限安全访问本机文件、终端与桌面。
 
-`v0.2.1` · [下载安装包](#下载) · [快速使用](#快速使用) · [更新日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.2.1)
+`v0.3.0` · [下载安装包](#下载) · [快速使用](#快速使用) · [更新日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.3.0)
 
 <br>
 
@@ -22,13 +22,13 @@
 
 ## 下载
 
-安装包内置 Node 运行时与隧道组件（`ssh` / `cloudflared`），无需额外配置环境。
+安装包内置 Node 运行时与隧道组件（`ssh` / `cloudflared` / 按需自动管理 `frpc`），无需额外配置环境。
 
 | 平台 | 类型 | 版本 | 下载 |
 | :--- | :--- | :--- | :--- |
-| Windows x64 | 安装版（MSI） | v0.2.1 | [MCP-Local-Control-0.2.1-win-x64.msi](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-win-x64.msi) |
-| Windows x64 | 绿色便携版（ZIP） | v0.2.1 | [MCP-Local-Control-0.2.1-win-x64-portable.zip](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-win-x64-portable.zip) |
-| macOS Apple Silicon (M1–M4) | 安装镜像（DMG） | v0.2.1 | [MCP-Local-Control-0.2.1-mac-arm64.dmg](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-mac-arm64.dmg) |
+| Windows x64 | 安装版（MSI） | v0.3.0 | [MCP-Local-Control-0.3.0-win-x64.msi](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.3.0/MCP-Local-Control-0.3.0-win-x64.msi) |
+| Windows x64 | 绿色便携版（ZIP） | v0.3.0 | [MCP-Local-Control-0.3.0-win-x64-portable.zip](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.3.0/MCP-Local-Control-0.3.0-win-x64-portable.zip) |
+| macOS Apple Silicon (M1–M4) | 安装镜像（DMG） | v0.3.0 | [MCP-Local-Control-0.3.0-mac-arm64.dmg](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.3.0/MCP-Local-Control-0.3.0-mac-arm64.dmg) |
 
 - **Windows 安装版**：数据保存于 `%APPDATA%\MCP 本地控制`；**便携版**：解压即用，数据独立保存于同级 `data/` 目录。
 - **macOS**：打开 DMG 后拖入「应用程序」；首次启动如遇未签名提示，在「系统设置 → 隐私与安全性」中点击「仍要打开」。
@@ -45,11 +45,12 @@
 
 ## 核心能力
 
-- **智能隧道路由**：支持 Cloudflare 授权固定域名、Tunnl.gg、localhost.run 与 Cloudflare 临时隧道，自动择优并指数退避重连。
-- **细粒度权限与目录控制**：文件写入、命令执行、截屏与键鼠开关实时热生效，支持多目录白名单管理。
+- **智能隧道路由**：支持 Cloudflare 授权固定域名、自定义 FRP（`frpc`，支持一键导入本机 Frpc-Desktop 服务端配置）、Tunnl.gg、localhost.run 与 Cloudflare 临时隧道，自动择优并指数退避重连。
+- **跨智能体协作中枢**：内置 `agent_list`、`agent_register`、`agent_dispatch`、`agent_result`、`agent_notify` 5 个无状态工具，支持 Antigravity / Codex / Claude Code / Gemini CLI 统一发现与异步派活、多实例互调（`agent1`/`agent2`/`pm`）、MCP 2026-07-28 五态任务句柄与 push/inbox 双模通知。
+- **细粒度权限与目录控制**：文件写入、命令执行、截屏与键鼠、智能体调度开关实时热生效，支持多目录白名单管理。
 - **密钥与审计保护**：连接地址默认掩码防偷窥，支持固定密钥（≥8 位）或每次连接自动轮换短密钥，高权限调用全量写入本地审计日志。
-- **本地 AI 工具引导**：支持编辑 `GUIDE.md` 连接引导，并自动发现本机 Codex、Claude Code、Cursor、Gemini 等目录一键接入。
-- **内置工具**：状态检查、目录浏览、文件读写、代码诊断（`tsc` / `ESLint` / `ruff`）、终端命令、截屏、打开应用、Windows 键鼠操作与 macOS AppleScript。
+- **本地 AI 工具引导**：支持编辑 `GUIDE.md` 连接引导与自定义设备名称，自动发现本机 Codex、Claude Code、Cursor、Gemini 等目录一键接入。
+- **内置工具**：状态检查、目录浏览、文件读写、代码诊断（`tsc` / `ESLint` / `ruff`）、终端命令、截屏、打开应用、Windows 键鼠操作、macOS AppleScript 与跨智能体协作工具。
 
 <br>
 

@@ -24,6 +24,8 @@ import "dotenv/config";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 
+import { createAgentHub } from "./agents/hub.js";
+
 const execFileAsync = promisify(execFile);
 process.stdout?.on?.("error", () => {});
 process.stderr?.on?.("error", () => {});
@@ -54,6 +56,7 @@ const CONFIG = {
   allowOpen: process.env.ALLOW_OPEN === "1",
   allowAppleScript: (process.env.ALLOW_APPLESCRIPT ?? (PLATFORM === "darwin" ? "1" : "0")) === "1",
   allowGui: process.env.ALLOW_GUI === "1",
+  allowAgents: (process.env.ALLOW_AGENTS ?? "1") === "1",
   controlPin: process.env.LOCAL_CONTROL_PIN ?? "",
   requireOAuthApprovalPin: process.env.OAUTH_REQUIRE_APPROVAL_PIN === "1",
   oauthTokenTtlSeconds: Number(process.env.OAUTH_TOKEN_TTL_SECONDS ?? 24 * 60 * 60),
@@ -165,6 +168,7 @@ function reloadRuntimeConfigFromEnv({ force = false } = {}) {
     CONFIG.allowOpen = pick("ALLOW_OPEN") === "1";
     CONFIG.allowAppleScript = (pick("ALLOW_APPLESCRIPT") ?? (PLATFORM === "darwin" ? "1" : "0")) === "1";
     CONFIG.allowGui = pick("ALLOW_GUI") === "1";
+    CONFIG.allowAgents = (pick("ALLOW_AGENTS") ?? "1") === "1";
     CONFIG.controlPin = pick("LOCAL_CONTROL_PIN") ?? "";
     CONFIG.requireOAuthApprovalPin = pick("OAUTH_REQUIRE_APPROVAL_PIN") === "1";
     CONFIG.oauthTokenTtlSeconds = Number(pick("OAUTH_TOKEN_TTL_SECONDS") ?? 24 * 60 * 60);
@@ -327,6 +331,20 @@ async function audit(event) {
   pushAuditEventToMemory(entry);
   await appendFile(path.join(AUDIT_DIR, "events.jsonl"), `${JSON.stringify(entry)}\n`, "utf8");
 }
+
+const AGENT_HUB = createAgentHub({
+  baseDir: ARTIFACT_DIR,
+  defaultCwd: CWD,
+  resolveAllowedCwd: async (requested) => {
+    const resolved = await resolveAllowedPath(requested);
+    const info = await stat(resolved);
+    if (!info.isDirectory()) {
+      throw new Error("workspace / cwd must be a directory inside LOCAL_CONTROL_ROOTS.");
+    }
+    return resolved;
+  },
+  audit,
+});
 
 function isDirectLoopbackRequest(req) {
   const addr = String(req.socket?.remoteAddress ?? "");
@@ -1323,6 +1341,149 @@ const TOOL_DESCRIPTORS = [
     },
     _meta: toolMeta("Typing text", "Text typed", CONTROL_SECURITY_SCHEMES),
   },
+  {
+    name: "agent_list",
+    title: "List local and registered agents",
+    description:
+      "List detected local agent engines (Antigravity, Codex CLI, Claude Code, Gemini CLI), registered multi-instance agents (e.g. agent1, agent2, pm), discovered local sessions, and recent tasks. Passing from_agent auto-registers/renews the caller and returns unread inbox reminders.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from_agent: { type: "string", description: "Caller agent_id for implicit registration and unread inbox piggyback." },
+        engine: { type: "string", description: "Optional engine filter (antigravity, codex, claude, gemini, custom)." },
+        include_sessions: { type: "boolean", description: "Include discovered local sessions (default true)." },
+        limit: { type: "integer", minimum: 1, maximum: 30, description: "Max discovered sessions/tasks to return (default 12)." },
+        control_pin: { type: "string", description: "Leave empty." },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+      idempotentHint: true,
+    },
+    _meta: toolMeta("Listing local agents", "Agent directory ready", CONTROL_SECURITY_SCHEMES),
+  },
+  {
+    name: "agent_register",
+    title: "Register or renew an agent",
+    description:
+      "Register or renew a named agent instance (e.g. agent1, agent2, pm) in the central directory with aliases, role, workspace, delivery_mode ('push' or 'inbox'), optional target_id, and TTL.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent_id: { type: "string", description: "Unique agent identifier such as agent1, agent2, or pm." },
+        aliases: { type: "array", items: { type: "string" }, description: "Optional alias names." },
+        engine: { type: "string", description: "Engine type (antigravity, codex, claude, gemini, custom)." },
+        role: { type: "string", description: "Short role description." },
+        workspace: { type: "string", description: "Optional workspace directory inside LOCAL_CONTROL_ROOTS." },
+        delivery_mode: { type: "string", enum: ["push", "inbox"], description: "Notification mode: push (wake directly) or inbox (persistent mailbox)." },
+        target_id: { type: "string", description: "Underlying session/conversation ID for push-capable engines." },
+        status: { type: "string", description: "Optional status label (idle, busy, waiting)." },
+        ttl_seconds: { type: "integer", minimum: 60, maximum: 604800, description: "TTL in seconds (default 86400)." },
+        from_agent: { type: "string", description: "Caller agent_id for unread inbox piggyback." },
+        control_pin: { type: "string", description: "Leave empty." },
+      },
+      required: ["agent_id"],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: false,
+      idempotentHint: true,
+    },
+    _meta: toolMeta("Registering agent", "Agent registered", CONTROL_SECURITY_SCHEMES),
+  },
+  {
+    name: "agent_dispatch",
+    title: "Dispatch task to an agent",
+    description:
+      "Asynchronously dispatch a task to a registered agent (e.g. agent2, pm), a raw Antigravity conversation UUID, or a local engine (antigravity, codex, claude, gemini, auto). Immediately returns a durable MCP-2026-07-28-aligned taskId handle (working / input_required / completed / failed / cancelled).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "Target agent_id, alias, Antigravity conversation UUID, or engine name." },
+        engine: { type: "string", description: "Explicit engine when creating a new instance (antigravity, codex, claude, gemini, auto)." },
+        prompt: { type: "string", description: "Task instructions to send to the target agent." },
+        cwd: { type: "string", description: "Optional working directory inside LOCAL_CONTROL_ROOTS." },
+        title: { type: "string", description: "Short task or conversation title." },
+        model: { type: "string", description: "Optional model override supported by the target engine." },
+        profile: { type: "string", description: "Optional profile override (e.g. Antigravity profile)." },
+        wait_seconds: { type: "integer", minimum: 0, maximum: 20, description: "Optional short wait (0-20s) before returning handle." },
+        ttl_seconds: { type: "integer", minimum: 60, maximum: 604800, description: "Task retention TTL in seconds." },
+        from_agent: { type: "string", description: "Caller agent_id for tracking, completion callback, and inbox piggyback." },
+        control_pin: { type: "string", description: "Leave empty." },
+      },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      openWorldHint: true,
+      idempotentHint: false,
+    },
+    _meta: toolMeta("Dispatching agent task", "Agent task dispatched", CONTROL_SECURITY_SCHEMES),
+  },
+  {
+    name: "agent_result",
+    title: "Query, cancel, or update an agent task",
+    description:
+      "Check non-blocking task status and paginated output by task_id (aligned with MCP 2026-07-28 Tasks: working / input_required / completed / failed / cancelled), cancel a running task (action='cancel'), or report completion/failure/input_required for inbox-dispatched agent tasks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task_id: { type: "string", description: "Durable taskId returned by agent_dispatch." },
+        action: { type: "string", enum: ["get", "cancel", "complete", "fail", "input_required"], description: "Operation (default 'get')." },
+        message: { type: "string", description: "Optional status message, cancel reason, or input prompt." },
+        result_text: { type: "string", description: "Final result text when action is 'complete' or error detail on 'fail'." },
+        output_cursor: { type: "integer", minimum: 0, description: "Character offset cursor for paginated output retrieval." },
+        max_chars: { type: "integer", minimum: 200, maximum: 32000, description: "Max output characters to return (default 4000)." },
+        from_agent: { type: "string", description: "Caller agent_id for implicit renewal and unread inbox piggyback." },
+        control_pin: { type: "string", description: "Leave empty." },
+      },
+      required: ["task_id"],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: false,
+      idempotentHint: false,
+    },
+    _meta: toolMeta("Checking agent task result", "Agent task status ready", CONTROL_SECURITY_SCHEMES),
+  },
+  {
+    name: "agent_notify",
+    title: "Send agent notification or read inbox",
+    description:
+      "Dual-mode cross-agent messaging: action='send' pushes directly to wake push-capable targets (e.g. Antigravity sessions, PM) or persists to local inbox for cloud/custom agents (e.g. agent1, agent2, web Gemini/ChatGPT); action='inbox' reads and marks unread messages for from_agent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["send", "inbox"], description: "send a notification or read inbox messages." },
+        to_agent: { type: "string", description: "Recipient agent_id, alias, or Antigravity conversation UUID (for send)." },
+        message: { type: "string", description: "Notification or follow-up message content (for send)." },
+        title: { type: "string", description: "Optional short title." },
+        task_id: { type: "string", description: "Optional related task_id (also resumes input_required tasks)." },
+        from_agent: { type: "string", description: "Sender/owner agent_id (auto-registers and returns unread piggyback on send)." },
+        mark_read: { type: "boolean", description: "Mark returned messages as read when action='inbox' (default true)." },
+        include_read: { type: "boolean", description: "Include previously read messages when action='inbox' (default false)." },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Max inbox messages to return (default 20)." },
+        control_pin: { type: "string", description: "Leave empty." },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: true,
+      idempotentHint: false,
+    },
+    _meta: toolMeta("Delivering agent notification", "Agent notification complete", CONTROL_SECURITY_SCHEMES),
+  },
 ];
 
 const GUIDE_FILE =
@@ -1406,6 +1567,7 @@ Working practices:
           open: CONFIG.allowOpen,
           appleScript: CONFIG.allowAppleScript,
           gui: CONFIG.allowGui,
+          agents: CONFIG.allowAgents,
           powerShell: PLATFORM === "win32",
           readToolsRequireAuth: QUICK_TUNNEL,
           oauth: !QUICK_TUNNEL,
@@ -2034,6 +2196,186 @@ Working practices:
     }
   );
 
+  server.registerTool(
+    "agent_list",
+    {
+      title: "List local and registered agents",
+      description:
+        "List detected local agent engines, registered multi-instance agents, discovered sessions, and recent tasks.",
+      inputSchema: {
+        from_agent: z.string().optional(),
+        engine: z.string().optional(),
+        include_sessions: z.boolean().optional(),
+        limit: z.number().int().min(1).max(30).optional(),
+        control_pin: z.string().optional(),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+        idempotentHint: true,
+      },
+      _meta: toolMeta("Listing local agents", "Agent directory ready", CONTROL_SECURITY_SCHEMES),
+    },
+    async ({ from_agent, engine, include_sessions, limit, control_pin }) => {
+      try {
+        requireCapability("ALLOW_AGENTS", CONFIG.allowAgents, control_pin, authContext);
+        const result = await AGENT_HUB.listAgents({ from_agent, engine, include_sessions, limit });
+        return asTextResult(result);
+      } catch (error) {
+        return asError(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "agent_register",
+    {
+      title: "Register or renew an agent",
+      description:
+        "Register or renew a named agent instance in the central directory with aliases, role, workspace, delivery_mode, and TTL.",
+      inputSchema: {
+        agent_id: z.string().min(1),
+        aliases: z.array(z.string()).optional(),
+        engine: z.string().optional(),
+        role: z.string().optional(),
+        workspace: z.string().optional(),
+        delivery_mode: z.enum(["push", "inbox"]).optional(),
+        target_id: z.string().optional(),
+        status: z.string().optional(),
+        ttl_seconds: z.number().int().min(60).max(604800).optional(),
+        from_agent: z.string().optional(),
+        control_pin: z.string().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+        idempotentHint: true,
+      },
+      _meta: toolMeta("Registering agent", "Agent registered", CONTROL_SECURITY_SCHEMES),
+    },
+    async (args) => {
+      try {
+        requireCapability("ALLOW_AGENTS", CONFIG.allowAgents, args.control_pin, authContext);
+        const result = await AGENT_HUB.registerAgent(args);
+        return asTextResult(result);
+      } catch (error) {
+        return asError(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "agent_dispatch",
+    {
+      title: "Dispatch task to an agent",
+      description:
+        "Asynchronously dispatch a task to a target agent or local engine and immediately return a durable task_id handle.",
+      inputSchema: {
+        target: z.string().optional(),
+        engine: z.string().optional(),
+        prompt: z.string().min(1),
+        cwd: z.string().optional(),
+        title: z.string().optional(),
+        model: z.string().optional(),
+        profile: z.string().optional(),
+        wait_seconds: z.number().int().min(0).max(20).optional(),
+        ttl_seconds: z.number().int().min(60).max(604800).optional(),
+        from_agent: z.string().optional(),
+        control_pin: z.string().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: true,
+        idempotentHint: false,
+      },
+      _meta: toolMeta("Dispatching agent task", "Agent task dispatched", CONTROL_SECURITY_SCHEMES),
+    },
+    async (args) => {
+      try {
+        requireCapability("ALLOW_AGENTS", CONFIG.allowAgents, args.control_pin, authContext);
+        const result = await AGENT_HUB.dispatchTask(args);
+        return asTextResult(result);
+      } catch (error) {
+        return asError(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "agent_result",
+    {
+      title: "Query, cancel, or update an agent task",
+      description:
+        "Query task status and paginated output by task_id, cancel a running task, or update an inbox-dispatched task state.",
+      inputSchema: {
+        task_id: z.string().min(1),
+        action: z.enum(["get", "cancel", "complete", "fail", "input_required"]).optional(),
+        message: z.string().optional(),
+        result_text: z.string().optional(),
+        output_cursor: z.number().int().min(0).optional(),
+        max_chars: z.number().int().min(200).max(32000).optional(),
+        from_agent: z.string().optional(),
+        control_pin: z.string().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+        idempotentHint: false,
+      },
+      _meta: toolMeta("Checking agent task result", "Agent task status ready", CONTROL_SECURITY_SCHEMES),
+    },
+    async (args) => {
+      try {
+        requireCapability("ALLOW_AGENTS", CONFIG.allowAgents, args.control_pin, authContext);
+        const result = await AGENT_HUB.getOrUpdateResult(args);
+        return asTextResult(result);
+      } catch (error) {
+        return asError(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "agent_notify",
+    {
+      title: "Send agent notification or read inbox",
+      description:
+        "Send a push/inbox notification to another agent or read unread inbox messages.",
+      inputSchema: {
+        action: z.enum(["send", "inbox"]).optional(),
+        to_agent: z.string().optional(),
+        message: z.string().optional(),
+        title: z.string().optional(),
+        task_id: z.string().optional(),
+        from_agent: z.string().optional(),
+        mark_read: z.boolean().optional(),
+        include_read: z.boolean().optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+        control_pin: z.string().optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: true,
+        idempotentHint: false,
+      },
+      _meta: toolMeta("Delivering agent notification", "Agent notification complete", CONTROL_SECURITY_SCHEMES),
+    },
+    async (args) => {
+      try {
+        requireCapability("ALLOW_AGENTS", CONFIG.allowAgents, args.control_pin, authContext);
+        const result = await AGENT_HUB.notifyOrInbox(args);
+        return asTextResult(result);
+      } catch (error) {
+        return asError(error);
+      }
+    }
+  );
+
   server.server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: TOOL_DESCRIPTORS,
   }));
@@ -2295,6 +2637,7 @@ const httpServer = createServer(async (req, res) => {
         open: CONFIG.allowOpen,
         appleScript: CONFIG.allowAppleScript,
         gui: CONFIG.allowGui,
+        agents: CONFIG.allowAgents,
         powerShell: PLATFORM === "win32",
         readToolsRequireAuth: QUICK_TUNNEL,
         oauth: !QUICK_TUNNEL,

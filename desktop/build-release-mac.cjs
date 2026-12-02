@@ -47,6 +47,7 @@ async function main() {
     "desktop/main.cjs",
     "desktop/preload.cjs",
     "desktop/runtime-manager.cjs",
+    "desktop/frp-helper.cjs",
     "desktop/icon-gen.cjs",
   ]) {
     copyFileChecked(path.join(ROOT_DIR, rel), path.join(stageDir, rel));
@@ -74,6 +75,12 @@ async function main() {
   if (cfSrc) {
     copyFileChecked(cfSrc, path.join(binDir, "cloudflared"));
     fs.chmodSync(path.join(binDir, "cloudflared"), 0o755);
+  }
+  const { resolveFrpcBinary } = require("./frp-helper.cjs");
+  const frpcSrc = resolveFrpcBinary({ dataDir: ROOT_DIR });
+  if (frpcSrc && fs.existsSync(frpcSrc)) {
+    copyFileChecked(frpcSrc, path.join(binDir, "frpc"));
+    fs.chmodSync(path.join(binDir, "frpc"), 0o755);
   } else {
     console.warn("[mac-release] Warning: cloudflared binary not found; SSH tunnels (Tunnl.gg/localhost.run) still work natively.");
   }

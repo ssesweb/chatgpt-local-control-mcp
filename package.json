@@ -1,6 +1,6 @@
 {
   "name": "chatgpt-local-control-mcp",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "main": "desktop/main.cjs",
@@ -21,7 +21,7 @@
     "service:status": "bash scripts/status-launchd.sh",
     "service:uninstall": "bash scripts/uninstall-launchd.sh",
     "tunnel": "node scripts/start-cloudflare-tunnel.js",
-    "test": "node scripts/compatibility-test.js && node scripts/tunnel-test.js",
+    "test": "node scripts/compatibility-test.js && node scripts/tunnel-test.js && node scripts/agent-hub-test.js",
     "smoke": "node scripts/smoke-test.js",
     "smoke:privileged": "node scripts/privileged-smoke-test.js",
     "smoke:oauth": "node scripts/oauth-smoke-test.js"

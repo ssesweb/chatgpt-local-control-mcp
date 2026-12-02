@@ -58,6 +58,7 @@ async function buildBaseUnpacked(targetDir, { portable }) {
     "desktop/main.cjs",
     "desktop/preload.cjs",
     "desktop/runtime-manager.cjs",
+    "desktop/frp-helper.cjs",
     "desktop/icon-gen.cjs",
   ]) {
     copyFileChecked(path.join(ROOT_DIR, rel), path.join(appResDir, rel));
@@ -87,6 +88,12 @@ async function buildBaseUnpacked(targetDir, { portable }) {
     if (fs.existsSync(mSrc)) {
       fs.copyFileSync(mSrc, path.join(binDir, `openssh-${meta}`));
     }
+  }
+
+  const { resolveFrpcBinary } = require("./frp-helper.cjs");
+  const frpcSrc = resolveFrpcBinary({ dataDir: ROOT_DIR });
+  if (frpcSrc && fs.existsSync(frpcSrc)) {
+    copyFileChecked(frpcSrc, path.join(binDir, "frpc.exe"));
   }
 
   if (portable) {

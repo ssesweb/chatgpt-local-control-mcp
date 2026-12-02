@@ -13,6 +13,14 @@ const readline = require("node:readline");
 const { pathToFileURL } = require("node:url");
 const { promisify } = require("node:util");
 const dotenv = require("dotenv");
+const {
+  buildFrpcToml,
+  detectLocalFrpcDesktopConfig,
+  ensureFrpcBinary,
+  isFrpConfigReady,
+  normalizePublicOrigin,
+  resolveFrpcBinary,
+} = require("./frp-helper.cjs");
 
 const execFileAsync = promisify(execFile);
 
@@ -280,6 +288,17 @@ class RuntimeManager extends EventEmitter {
       deviceName: String(seed.MCP_SERVER_NAME || "").trim(),
       cfAuthHostname: seedCfHost,
       cfAuthTunnelName: "mcp-local-control",
+      frpServerAddr: "",
+      frpServerPort: 7000,
+      frpAuthToken: "",
+      frpUser: "",
+      frpProtocol: "tcp",
+      frpTlsEnable: false,
+      frpProxyType: "http",
+      frpRemotePort: "",
+      frpCustomDomain: "",
+      frpSubdomain: "",
+      frpPublicUrl: "",
       launchAtStartup: false,
       silentStartup: false,
       lightweightModeOnClose: true,
@@ -295,6 +314,7 @@ class RuntimeManager extends EventEmitter {
           seed.ALLOW_APPLESCRIPT !== undefined
             ? seed.ALLOW_APPLESCRIPT === "1"
             : process.platform === "darwin",
+        ALLOW_AGENTS: seed.ALLOW_AGENTS !== undefined ? seed.ALLOW_AGENTS === "1" : true,
       },
       allowedRoots: seedRoots.length > 0 ? seedRoots : [os.homedir()],
     };
@@ -437,6 +457,19 @@ class RuntimeManager extends EventEmitter {
         defaultDeviceName: this.getDefaultDeviceName(),
         cfAuthAuthorized: this.hasCloudflareCert(),
         cfAuthHostname: this.settings.cfAuthHostname || "",
+        frpServerAddr: this.settings.frpServerAddr || "",
+        frpServerPort: Number(this.settings.frpServerPort) || 7000,
+        frpAuthToken: this.settings.frpAuthToken || "",
+        frpUser: this.settings.frpUser || "",
+        frpProtocol: this.settings.frpProtocol || "tcp",
+        frpTlsEnable: Boolean(this.settings.frpTlsEnable),
+        frpProxyType: this.settings.frpProxyType || "http",
+        frpRemotePort: this.settings.frpRemotePort ? String(this.settings.frpRemotePort) : "",
+        frpCustomDomain: this.settings.frpCustomDomain || "",
+        frpSubdomain: this.settings.frpSubdomain || "",
+        frpPublicUrl: this.settings.frpPublicUrl || "",
+        frpConfigured: isFrpConfigReady(this.settings),
+        frpBinaryReady: Boolean(resolveFrpcBinary({ binDir: this.binDir, dataDir: this.dataDir })),
         launchAtStartup: Boolean(this.settings.launchAtStartup),
         silentStartup: Boolean(this.settings.silentStartup),
         lightweightModeOnClose: this.settings.lightweightModeOnClose !== false,
@@ -486,6 +519,7 @@ class RuntimeManager extends EventEmitter {
       `ALLOW_OPEN=${p.ALLOW_OPEN ? "1" : "0"}`,
       `ALLOW_GUI=${p.ALLOW_GUI ? "1" : "0"}`,
       `ALLOW_APPLESCRIPT=${p.ALLOW_APPLESCRIPT ? "1" : "0"}`,
+      `ALLOW_AGENTS=${p.ALLOW_AGENTS !== false ? "1" : "0"}`,
       "",
     ];
     fs.writeFileSync(this.sessionEnvPath, lines.join(os.EOL), "utf8");
@@ -623,6 +657,7 @@ class RuntimeManager extends EventEmitter {
       ALLOW_OPEN: this.settings.permissions.ALLOW_OPEN ? "1" : "0",
       ALLOW_GUI: this.settings.permissions.ALLOW_GUI ? "1" : "0",
       ALLOW_APPLESCRIPT: this.settings.permissions.ALLOW_APPLESCRIPT ? "1" : "0",
+      ALLOW_AGENTS: this.settings.permissions.ALLOW_AGENTS !== false ? "1" : "0",
       FORCE_COLOR: "0",
     };
     if (useElectronAsNode) {
@@ -722,6 +757,9 @@ class RuntimeManager extends EventEmitter {
     if (this.hasCloudflareCert() && String(this.settings.cfAuthHostname || "").trim()) {
       order.push("cloudflare_auth");
     }
+    if (isFrpConfigReady(this.settings)) {
+      order.push("frp_custom");
+    }
     order.push("tunnl_gg", "localhost_run", "cloudflare_quick");
     return order;
   }
@@ -733,6 +771,7 @@ class RuntimeManager extends EventEmitter {
       localhost_run: "localhost.run",
       cloudflare_quick: "CF 临时隧道",
       cloudflare_auth: "CF 账号授权",
+      frp_custom: "自定义 FRP",
     };
     return map[id] || id;
   }
@@ -784,6 +823,9 @@ class RuntimeManager extends EventEmitter {
     if (provider === "cloudflare_auth") {
       return await this.spawnCloudflareAuthTunnel(gen, port);
     }
+    if (provider === "frp_custom") {
+      return await this.spawnFrpCustomTunnel(gen, port);
+    }
     if (provider === "localhost_run") {
       return await this.spawnLocalhostRunTunnel(gen, port);
     }
@@ -791,6 +833,96 @@ class RuntimeManager extends EventEmitter {
       return await this.spawnQuickTunnelAndWaitOrigin(gen, port);
     }
     throw new Error(`暂未启用隧道提供方: ${provider}`);
+  }
+
+  importLocalFrpcConfig() {
+    return detectLocalFrpcDesktopConfig();
+  }
+
+  async spawnFrpCustomTunnel(gen, port) {
+    const publicOrigin = normalizePublicOrigin(this.settings.frpPublicUrl);
+    if (!publicOrigin) {
+      throw new Error("请在系统设置中填写 FRP 对应的公网 HTTPS 地址");
+    }
+
+    const proxyName = `mcp-local-control-${crypto.randomBytes(2).toString("hex")}`;
+    const toml = buildFrpcToml(this.settings, port, proxyName);
+
+    const frpcBin = await ensureFrpcBinary({
+      binDir: this.binDir,
+      dataDir: this.dataDir,
+      onProgress: (msg) => {
+        if (this.generation !== gen) return;
+        this.phaseDetail = msg;
+        this.emitState();
+      },
+    });
+    if (this.generation !== gen) return "";
+
+    this.phaseDetail = "正在启动自定义 FRP 隧道";
+    this.emitState();
+
+    const cfgPath = path.join(this.artifactDir, "frpc-session.toml");
+    fs.writeFileSync(cfgPath, toml, "utf8");
+
+    return await new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("自定义 FRP 隧道连接超时，请检查服务器地址、端口与 Token"));
+        }
+      }, 25000);
+
+      const child = spawn(frpcBin, ["-c", cfgPath], {
+        cwd: this.dataDir,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+      this.tunnelChild = child;
+
+      let lastErrLine = "";
+      this.pipeChildLogs("tunnel", gen, child, this.tunnelLogPath, (line) => {
+        if (/error|failed|doesn't match|already used|refused|timeout/i.test(line)) {
+          lastErrLine = line.trim();
+        }
+        if (/start proxy success/i.test(line) && !settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(publicOrigin);
+        }
+      });
+
+      child.once("error", (err) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error(`启动 frpc 失败: ${err.message}`));
+        }
+      });
+
+      child.once("exit", (code) => {
+        if (this.generation !== gen) return;
+        this.tunnelChild = null;
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          let reason = `FRP 隧道退出 (code=${code ?? 1})`;
+          if (/token.*doesn't match|authorization failed/i.test(lastErrLine)) {
+            reason = "FRP Token 校验失败，请检查鉴权密钥";
+          } else if (/already used/i.test(lastErrLine)) {
+            reason = "FRP 远端端口或域名已被占用，请更换后重试";
+          } else if (/login to server failed/i.test(lastErrLine)) {
+            reason = "无法连接 FRP 服务端，请检查地址与端口";
+          } else if (lastErrLine) {
+            reason = `FRP 连接失败: ${lastErrLine.slice(0, 80)}`;
+          }
+          reject(new Error(reason));
+        } else if (this.phase === "connected") {
+          this.scheduleTunnelReconnect(gen, "frp_custom", "自定义 FRP 隧道已断开");
+        }
+      });
+    });
   }
 
   scheduleTunnelReconnect(gen, provider, reason) {
@@ -1270,7 +1402,9 @@ class RuntimeManager extends EventEmitter {
 
   pipeChildLogs(source, gen, child, logFile, onLine = null) {
     const redact = (s) =>
-      String(s || "").replace(/(secret-key=|x-secret-key[=: ]+)[^\s&"']+/gi, "$1[REDACTED]");
+      String(s || "")
+        .replace(/(secret-key=|x-secret-key[=: ]+)[^\s&"']+/gi, "$1[REDACTED]")
+        .replace(/(token\s*[=:]\s*["']?)[^\s"']+/gi, "$1[REDACTED]");
 
     const handleLine = (line) => {
       if (this.generation !== gen) return;
