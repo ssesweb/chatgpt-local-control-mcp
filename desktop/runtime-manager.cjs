@@ -277,6 +277,7 @@ class RuntimeManager extends EventEmitter {
     const defaults = {
       theme: "auto",
       tunnelProvider: "auto",
+      deviceName: String(seed.MCP_SERVER_NAME || "").trim(),
       cfAuthHostname: seedCfHost,
       cfAuthTunnelName: "mcp-local-control",
       launchAtStartup: false,
@@ -322,6 +323,14 @@ class RuntimeManager extends EventEmitter {
     return crypto.randomBytes(9).toString("base64url");
   }
 
+  getDefaultDeviceName() {
+    const rawHost = String(os.hostname() || "")
+      .trim()
+      .replace(/\.local$/i, "");
+    const fallback = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
+    return rawHost ? `Local Control (${rawHost})` : `Local Control (${fallback})`;
+  }
+
   saveSettings(partial = {}) {
     const nextPerms = partial.permissions
       ? { ...this.settings.permissions, ...partial.permissions }
@@ -357,6 +366,9 @@ class RuntimeManager extends EventEmitter {
     const rest = { ...partial };
     delete rest.customSecretKey;
     delete rest.randomizeSecretKey;
+    if (rest.deviceName !== undefined) {
+      rest.deviceName = String(rest.deviceName || "").trim();
+    }
 
     this.settings = {
       ...this.settings,
@@ -376,6 +388,8 @@ class RuntimeManager extends EventEmitter {
       this.sessionSecret = this.settings.persistedSecretKey;
       this.writeSessionEnvFile(this.sessionPort, this.sessionSecret);
       this.ensureBackendSse(this.sessionPort, this.sessionSecret);
+    } else if (partial.deviceName !== undefined && this.phase === "connected" && this.sessionPort && this.sessionSecret) {
+      this.writeSessionEnvFile(this.sessionPort, this.sessionSecret);
     }
 
     return this.settings;
@@ -419,6 +433,8 @@ class RuntimeManager extends EventEmitter {
       settings: {
         theme: this.settings.theme,
         tunnelProvider: this.settings.tunnelProvider || "auto",
+        deviceName: this.settings.deviceName || "",
+        defaultDeviceName: this.getDefaultDeviceName(),
         cfAuthAuthorized: this.hasCloudflareCert(),
         cfAuthHostname: this.settings.cfAuthHostname || "",
         launchAtStartup: Boolean(this.settings.launchAtStartup),
@@ -461,6 +477,7 @@ class RuntimeManager extends EventEmitter {
       "TUNNEL_MODE=cloudflare",
       "PUBLIC_MCP_URL=",
       `SECRET_KEY=${secret}`,
+      `MCP_SERVER_NAME=${String(this.settings.deviceName || "").trim()}`,
       `LOCAL_CONTROL_ROOTS=${this.settings.allowedRoots.join(path.delimiter)}`,
       `ALLOW_WRITES=${p.ALLOW_WRITES ? "1" : "0"}`,
       `ALLOW_SHELL=${p.ALLOW_SHELL ? "1" : "0"}`,
@@ -597,6 +614,7 @@ class RuntimeManager extends EventEmitter {
       MCP_PATH: "/mcp",
       TUNNEL_MODE: "cloudflare",
       SECRET_KEY: this.sessionSecret,
+      MCP_SERVER_NAME: String(this.settings.deviceName || "").trim(),
       LOCAL_CONTROL_ROOTS: this.settings.allowedRoots.join(path.delimiter),
       ALLOW_WRITES: this.settings.permissions.ALLOW_WRITES ? "1" : "0",
       ALLOW_SHELL: this.settings.permissions.ALLOW_SHELL ? "1" : "0",
@@ -900,23 +918,66 @@ class RuntimeManager extends EventEmitter {
     }
 
     const cfBin = this.resolveCloudflaredBinary();
-    const tunnelName = this.settings.cfAuthTunnelName || "mcp-local-control";
+    const cfDir = path.join(os.homedir(), ".cloudflared");
+    const isActiveTunnel = (t) => Boolean(t?.id) && (!t.deleted_at || String(t.deleted_at).startsWith("0001-01-01"));
+    const hasLocalCred = (id) => Boolean(id) && fs.existsSync(path.join(cfDir, `${id}.json`));
+    let tunnelName = String(this.settings.cfAuthTunnelName || "mcp-local-control").trim() || "mcp-local-control";
 
     this.phaseDetail = "正在准备 Cloudflare 命名隧道";
     this.emitState();
 
-    let tunnelId = "";
+    let activeTunnels = [];
     try {
       const { stdout } = await execFileAsync(cfBin, ["tunnel", "list", "--output", "json"], {
-        timeout: 10000,
+        timeout: 12000,
         windowsHide: true,
       });
-      const list = JSON.parse(stdout || "[]");
-      const found = Array.isArray(list) ? list.find((t) => t.name === tunnelName && !t.deleted_at) : null;
-      if (found?.id) tunnelId = found.id;
+      const rawOut = String(stdout || "");
+      const arrIdx = rawOut.indexOf("[");
+      const parsed = arrIdx >= 0 ? JSON.parse(rawOut.slice(arrIdx)) : [];
+      if (Array.isArray(parsed)) {
+        activeTunnels = parsed.filter(isActiveTunnel);
+      }
     } catch {}
 
+    let tunnelId = "";
+    const exactMatch = activeTunnels.find((t) => t.name === tunnelName && hasLocalCred(t.id));
+    if (exactMatch) {
+      tunnelId = exactMatch.id;
+    } else {
+      const hostSlug = String(os.hostname() || "")
+        .toLowerCase()
+        .replace(/\.local$/i, "")
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 20);
+      const hostTunnelName = hostSlug ? `mcp-local-control-${hostSlug}` : "";
+      const hostMatch = hostTunnelName
+        ? activeTunnels.find((t) => t.name === hostTunnelName && hasLocalCred(t.id))
+        : null;
+      if (hostMatch) {
+        tunnelName = hostTunnelName;
+        tunnelId = hostMatch.id;
+        this.saveSettings({ cfAuthTunnelName: tunnelName });
+      }
+    }
+
     if (!tunnelId) {
+      const remoteNames = new Set(activeTunnels.map((t) => t.name));
+      if (remoteNames.has(tunnelName)) {
+        const hostSlug = String(os.hostname() || "host")
+          .toLowerCase()
+          .replace(/\.local$/i, "")
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 18) || "host";
+        let candidate = `mcp-local-control-${hostSlug}`;
+        if (remoteNames.has(candidate)) {
+          candidate = `mcp-local-control-${hostSlug}-${crypto.randomBytes(2).toString("hex")}`;
+        }
+        tunnelName = candidate;
+      }
+
       const { stdout, stderr } = await execFileAsync(cfBin, ["tunnel", "create", tunnelName], {
         timeout: 15000,
         windowsHide: true,
@@ -924,6 +985,9 @@ class RuntimeManager extends EventEmitter {
       const m = `${stdout}\n${stderr}`.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
       if (!m) throw new Error("创建 Cloudflare 命名隧道失败");
       tunnelId = m[1];
+      if (tunnelName !== this.settings.cfAuthTunnelName) {
+        this.saveSettings({ cfAuthTunnelName: tunnelName });
+      }
     }
 
     this.phaseDetail = "正在绑定 DNS 域名";
@@ -941,11 +1005,15 @@ class RuntimeManager extends EventEmitter {
     this.phaseDetail = "正在启动 Cloudflare 授权隧道";
     this.emitState();
 
-    const credFile = path.join(os.homedir(), ".cloudflared", `${tunnelId}.json`);
+    const credFile = path.join(cfDir, `${tunnelId}.json`);
+    if (!fs.existsSync(credFile)) {
+      throw new Error(`缺少隧道凭证文件: ${path.basename(credFile)}`);
+    }
     const cfgPath = path.join(this.artifactDir, "cf-auth-session.yml");
     const yml = [
       `tunnel: ${tunnelId}`,
-      `credentials-file: ${credFile}`,
+      `credentials-file: ${credFile.replace(/\\/g, "/")}`,
+      "protocol: http2",
       "no-autoupdate: true",
       "ingress:",
       `  - hostname: ${hostname}`,
@@ -964,14 +1032,18 @@ class RuntimeManager extends EventEmitter {
         }
       }, 25000);
 
-      const child = spawn(cfBin, ["tunnel", "--config", cfgPath, "--no-autoupdate", "run"], {
+      const child = spawn(cfBin, ["tunnel", "--config", cfgPath, "--protocol", "http2", "--no-autoupdate", "run"], {
         cwd: this.dataDir,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });
       this.tunnelChild = child;
 
+      let lastErrLine = "";
       this.pipeChildLogs("tunnel", gen, child, this.tunnelLogPath, (line) => {
+        if (/failed|error|ERR|FTL|unauthorized|invalid|timeout/i.test(line)) {
+          lastErrLine = line.trim();
+        }
         if (line.includes("Registered tunnel connection") && !settled) {
           settled = true;
           clearTimeout(timer);
@@ -993,7 +1065,8 @@ class RuntimeManager extends EventEmitter {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          reject(new Error(`Cloudflare 授权隧道退出 (code=${code ?? 1})`));
+          const detail = lastErrLine ? `: ${lastErrLine.slice(0, 90)}` : "";
+          reject(new Error(`Cloudflare 授权隧道退出 (code=${code ?? 1})${detail}`));
         } else if (this.phase === "connected") {
           this.scheduleTunnelReconnect(gen, "cloudflare_auth", "Cloudflare 授权隧道已断开");
         }
@@ -1081,7 +1154,7 @@ class RuntimeManager extends EventEmitter {
         }
       }, 35000);
 
-      const child = spawn(cfBin, ["tunnel", "--url", localUrl, "--no-autoupdate"], {
+      const child = spawn(cfBin, ["tunnel", "--url", localUrl, "--protocol", "http2", "--no-autoupdate"], {
         cwd: this.dataDir,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,

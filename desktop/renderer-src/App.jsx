@@ -29,14 +29,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
@@ -124,6 +116,7 @@ export default function App() {
   const [isDark, setIsDark] = useState(false);
   const [clockText, setClockText] = useState("00:00");
   const [guideText, setGuideText] = useState("");
+  const [deviceNameDraft, setDeviceNameDraft] = useState("");
   const [cfHostDraft, setCfHostDraft] = useState("");
   const [secretDraft, setSecretDraft] = useState("");
   const [cfAuthorizing, setCfAuthorizing] = useState(false);
@@ -133,9 +126,6 @@ export default function App() {
   const [providerOpen, setProviderOpen] = useState(false);
   const [discoveredSources, setDiscoveredSources] = useState([]);
   const [selectedSourceId, setSelectedSourceId] = useState("all");
-
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [draftPerms, setDraftPerms] = useState({});
 
   const [logSource, setLogSource] = useState("audit");
   const [logRecords, setLogRecords] = useState([]);
@@ -235,6 +225,7 @@ export default function App() {
       if (!mounted) return;
       setState(initState);
       lastPhaseRef.current = initState.phase;
+      setDeviceNameDraft(initState.settings?.deviceName || "");
       setCfHostDraft(initState.settings?.cfAuthHostname || "");
       setSecretDraft(initState.settings?.customSecretKey || "");
       setGuideText(guideResp.content || "");
@@ -352,13 +343,7 @@ export default function App() {
       setState(next);
       return;
     }
-    setDraftPerms({ ...state.permissions });
-    setConfirmOpen(true);
-  };
-
-  const handleConfirmStart = () => {
-    setConfirmOpen(false);
-    void api.invoke("startSession", { permissions: draftPerms });
+    void api.invoke("startSession");
   };
 
   const toggleSinglePerm = async (key, enabled) => {
@@ -1082,12 +1067,36 @@ export default function App() {
                     size="sm"
                     className="hg-accent-chip border border-foreground/20 font-semibold hover:opacity-90"
                     onClick={async () => {
+                      const nextName = deviceNameDraft.trim();
+                      if (nextName !== (state.settings.deviceName || "")) {
+                        await updateSetting({ deviceName: nextName });
+                      }
                       await api.invoke("saveGuide", { content: guideText });
-                      pushToast("引导词已保存");
+                      pushToast("配置已保存");
                     }}
                   >
                     保存配置
                   </Button>
+                </div>
+
+                <div className="hg-panel flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="shrink-0 font-mono text-[11px] font-medium text-muted-foreground">
+                    设备名称
+                  </span>
+                  <Input
+                    type="text"
+                    className="h-7 max-w-[360px] flex-1 font-mono text-xs"
+                    placeholder={`留空默认：${state.settings.defaultDeviceName || "Local Control"}`}
+                    value={deviceNameDraft}
+                    onChange={(e) => setDeviceNameDraft(e.target.value)}
+                    onBlur={() => {
+                      const nextName = deviceNameDraft.trim();
+                      if (nextName !== (state.settings.deviceName || "")) {
+                        void updateSetting({ deviceName: nextName });
+                        pushToast(nextName ? "设备名称已更新" : "已恢复默认主机名");
+                      }
+                    }}
+                  />
                 </div>
 
                 {discoveredSources.length > 0 && (
@@ -1524,42 +1533,6 @@ export default function App() {
           </div>
         </main>
       </div>
-
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>[ 确认本次开启权限 ]</DialogTitle>
-            <DialogDescription>连接开启后仍可随时实时切换，确认无误即建立公网链路。</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col divide-y divide-border border border-border px-3">
-            {permDefs.map((d) => (
-              <div key={d.key} className="flex h-10 items-center justify-between">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-[13px] text-foreground">{d.title}</span>
-                  <span className="font-mono text-[10px] text-muted-foreground">{d.code}</span>
-                </div>
-                <Switch
-                  checked={Boolean(draftPerms[d.key])}
-                  onCheckedChange={(checked) => setDraftPerms((prev) => ({ ...prev, [d.key]: checked }))}
-                />
-              </div>
-            ))}
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" size="sm" onClick={() => setConfirmOpen(false)}>
-              取消
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="hg-accent-chip border border-foreground/20 font-semibold hover:opacity-90"
-              onClick={handleConfirmStart}
-            >
-              确认并开启
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <div className="pointer-events-none fixed right-4 bottom-8 z-50 flex flex-col items-end gap-2" aria-live="polite">
         <AnimatePresence>

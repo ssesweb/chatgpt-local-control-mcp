@@ -2,7 +2,7 @@
 
 让 ChatGPT、Gemini 等支持 MCP（Model Context Protocol）的客户端，通过可控权限安全访问本机文件、终端与桌面。
 
-`v0.2.0` · [下载安装包](#下载) · [快速使用](#快速使用) · [更新日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.2.0)
+`v0.2.1` · [下载安装包](#下载) · [快速使用](#快速使用) · [更新日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.2.1)
 
 <br>
 
@@ -26,9 +26,9 @@
 
 | 平台 | 类型 | 版本 | 下载 |
 | :--- | :--- | :--- | :--- |
-| Windows x64 | 安装版（MSI） | v0.2.0 | [MCP-Local-Control-0.2.0-win-x64.msi](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-win-x64.msi) |
-| Windows x64 | 绿色便携版（ZIP） | v0.2.0 | [MCP-Local-Control-0.2.0-win-x64-portable.zip](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-win-x64-portable.zip) |
-| macOS Apple Silicon (M1–M4) | 安装镜像（DMG） | v0.2.0 | [MCP-Local-Control-0.2.0-mac-arm64.dmg](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-mac-arm64.dmg) |
+| Windows x64 | 安装版（MSI） | v0.2.1 | [MCP-Local-Control-0.2.1-win-x64.msi](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-win-x64.msi) |
+| Windows x64 | 绿色便携版（ZIP） | v0.2.1 | [MCP-Local-Control-0.2.1-win-x64-portable.zip](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-win-x64-portable.zip) |
+| macOS Apple Silicon (M1–M4) | 安装镜像（DMG） | v0.2.1 | [MCP-Local-Control-0.2.1-mac-arm64.dmg](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-mac-arm64.dmg) |
 
 - **Windows 安装版**：数据保存于 `%APPDATA%\MCP 本地控制`；**便携版**：解压即用，数据独立保存于同级 `data/` 目录。
 - **macOS**：打开 DMG 后拖入「应用程序」；首次启动如遇未签名提示，在「系统设置 → 隐私与安全性」中点击「仍要打开」。

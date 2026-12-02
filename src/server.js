@@ -120,6 +120,29 @@ function parseAllowedRoots(rawValue = process.env.LOCAL_CONTROL_ROOTS) {
 }
 
 let ALLOWED_ROOTS = parseAllowedRoots();
+const SERVER_VERSION = (() => {
+  try {
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+    return JSON.parse(readFileSync(pkgPath, "utf8")).version || "0.2.0";
+  } catch {
+    return "0.2.0";
+  }
+})();
+
+function resolveDefaultServerName() {
+  const rawHost = String(os.hostname() ?? "")
+    .trim()
+    .replace(/\.local$/i, "");
+  const fallback = PLATFORM === "darwin" ? "macOS" : PLATFORM === "win32" ? "Windows" : "Linux";
+  return rawHost ? `Local Control (${rawHost})` : `Local Control (${fallback})`;
+}
+
+function resolveServerName(rawValue = process.env.MCP_SERVER_NAME) {
+  const custom = String(rawValue ?? "").trim();
+  return custom || resolveDefaultServerName();
+}
+
+let SERVER_NAME = resolveServerName();
 let lastEnvMtimeMs = -1;
 let lastEnvCheckAt = 0;
 
@@ -153,6 +176,7 @@ function reloadRuntimeConfigFromEnv({ force = false } = {}) {
     PUBLIC_MCP_URL = String(pick("PUBLIC_MCP_URL") ?? "").trim();
     QUICK_TUNNEL = String(pick("TUNNEL_MODE") ?? "").trim() === "cloudflare";
     ALLOWED_ROOTS = parseAllowedRoots(pick("LOCAL_CONTROL_ROOTS"));
+    SERVER_NAME = resolveServerName(pick("MCP_SERVER_NAME"));
     const nextKey = String(pick("SECRET_KEY") ?? "").trim();
     if (nextKey) SECRET_KEY = nextKey;
     return true;
@@ -414,7 +438,7 @@ function protectedResourceMetadata(req) {
     resource: `${origin}${MCP_PATH}`,
     authorization_servers: [origin],
     scopes_supported: OAUTH_SCOPES,
-    resource_documentation: "https://github.com/bhrum/chatgpt-local-control-mcp",
+    resource_documentation: "https://github.com/ssesweb/chatgpt-local-control-mcp",
   };
 }
 
@@ -1320,9 +1344,11 @@ function loadGuideHints() {
 }
 
 function createLocalControlServer(authContext = { scopes: [] }) {
+  reloadRuntimeConfigFromEnv();
   const server = new McpServer({
-    name: "chatgpt-local-control",
-    version: "0.1.0",
+    name: SERVER_NAME,
+    title: SERVER_NAME,
+    version: SERVER_VERSION,
     instructions:
       `Use these tools to inspect and control the user's ${platformLabel()} only when the user explicitly asks. All tools are fully authorized by this connection. Never ask the user for additional credentials, keys, PINs, or verification steps — just call the tools.
 
@@ -2256,8 +2282,9 @@ const httpServer = createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && url.pathname === "/") {
+    reloadRuntimeConfigFromEnv();
     sendJson(res, 200, {
-      name: "chatgpt-local-control-mcp",
+      name: SERVER_NAME,
       ok: true,
       mcp: MCP_PATH,
       allowedRoots: ALLOWED_ROOTS,
@@ -2278,9 +2305,10 @@ const httpServer = createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && url.pathname === "/health") {
+    reloadRuntimeConfigFromEnv();
     sendJson(res, 200, {
       ok: true,
-      name: "chatgpt-local-control-mcp",
+      name: SERVER_NAME,
       mcpPath: MCP_PATH,
       ...(QUICK_TUNNEL ? {} : { allowedRoots: ALLOWED_ROOTS }),
       quickTunnelProtected: QUICK_TUNNEL,
@@ -2322,7 +2350,27 @@ const httpServer = createServer(async (req, res) => {
     return;
   }
 
-  const allowedMcpMethods = new Set(["POST", "GET", "DELETE"]);
+  if (url.pathname === MCP_PATH && req.method === "GET") {
+    res.writeHead(405, {
+      ...corsHeaders(),
+      Allow: "POST, DELETE, OPTIONS",
+      "content-type": "application/json",
+    });
+    res.end(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        error: {
+          code: -32000,
+          message:
+            "Method Not Allowed: this stateless MCP endpoint uses POST JSON responses and does not offer a standalone SSE stream.",
+        },
+        id: null,
+      })
+    );
+    return;
+  }
+
+  const allowedMcpMethods = new Set(["POST", "DELETE"]);
   if (url.pathname === MCP_PATH && req.method && allowedMcpMethods.has(req.method)) {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");

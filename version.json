@@ -1,18 +1,16 @@
 {
-  "version": "0.2.0",
-  "releasedAt": "2026-12-02",
+  "version": "0.2.1",
+  "releasedAt": "2026-12-03",
   "releasePage": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/latest",
   "notes": [
-    "新增智能路由（CF 授权 / Tunnl.gg / localhost.run / CF 临时隧道自动择优与断线切备）",
-    "新增鹰角终端风格双主题（终末地浅色 / 罗德岛深色）与 5 层光学机械动效",
-    "新增自定义固定密钥（>=8位）、一键随机短密钥与防偷窥默认掩码",
-    "新增关闭窗口进入轻量模式（默认开启），释放前端内存并保持后台隧道与托盘在线",
-    "新增应用内双源静默更新检查与 GitHub 仓库快捷入口",
-    "支持 Windows 绿色便携版 / MSI 安装包与 macOS arm64 DMG（全量内置依赖）"
+    "修复 Cloudflare 自定义命名隧道复用与 UDP/QUIC 超时问题，统一走 HTTP/2（TCP 443）并支持多设备防撞名",
+    "修复无状态模式下 GET /mcp 挂起触发 context canceled 的协议问题，按 MCP 规范返回 405",
+    "新增「04 引导」设备名称自定义（留空自动引用本机主机名，不再在 Gemini 等客户端显示 Chatgpt 前缀）",
+    "移除点击中心圆环后的冗余权限确认弹窗，真正一键直连"
   ],
   "downloads": {
-    "winMsi": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-win-x64.msi",
-    "winPortable": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-win-x64-portable.zip",
-    "macDmg": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.0/MCP-Local-Control-0.2.0-mac-arm64.dmg"
+    "winMsi": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-win-x64.msi",
+    "winPortable": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-win-x64-portable.zip",
+    "macDmg": "https://github.com/ssesweb/chatgpt-local-control-mcp/releases/download/v0.2.1/MCP-Local-Control-0.2.1-mac-arm64.dmg"
   }
 }
