@@ -31,7 +31,17 @@ async function buildBaseUnpacked(targetDir, { portable }) {
   const icoPath = path.join(ROOT_DIR, "app", "windows", "mcp-desktop.ico");
   const exePath = path.join(targetDir, `${APP_NAME}.exe`);
 
-  if (!fs.existsSync(path.join(electronDist, "electron.exe"))) {
+  const electronExeSrc = path.join(electronDist, "electron.exe");
+  const electronInstallScript = path.join(ROOT_DIR, "node_modules", "electron", "install.js");
+  if (!fs.existsSync(electronExeSrc) && fs.existsSync(electronInstallScript)) {
+    console.log("[release] Electron runtime binary missing; running node_modules/electron/install.js...");
+    execFileSync(process.execPath, [electronInstallScript], {
+      cwd: ROOT_DIR,
+      stdio: "inherit",
+      env: process.env,
+    });
+  }
+  if (!fs.existsSync(electronExeSrc)) {
     throw new Error("Missing electron.exe in node_modules/electron/dist.");
   }
 

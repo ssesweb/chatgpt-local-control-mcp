@@ -117,7 +117,7 @@ jobs:
 
   build-macos:
     name: Build macOS arm64 (DMG)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -146,6 +146,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          ARCH="$(uname -m)"
+          echo "Runner arch: $ARCH"
+          test "$ARCH" = "arm64"
           VER="$(node -p "require('./package.json').version")"
           DMG_PATH="dist-release/MCP-Local-Control-${VER}-mac-arm64.dmg"
           test -f "$DMG_PATH"
