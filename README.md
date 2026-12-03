@@ -1,8 +1,16 @@
 # MCP 本地控制
 
+> [!IMPORTANT]
+> **项目已更名并迁移至全新独立仓库：[LocalMCP（本地智控）· ssesweb/local-mcp](https://github.com/ssesweb/local-mcp)**
+>
+> 本仓库仅作为早期历史存档保留，不再更新。最新代码（MIT 开源）、中英自适应 Windows 安装包、macOS Apple Silicon DMG 与跨智能体功能均已迁至新仓：
+> - 新仓库主页：https://github.com/ssesweb/local-mcp
+> - 最新安装包下载：https://github.com/ssesweb/local-mcp/releases/latest
+> - 老用户迁移：安装新版首次启动会自动把旧配置只复制不删除地迁至 `%APPDATA%\local-mcp`（macOS 为 `~/Library/Application Support/local-mcp`）。
+
 让 ChatGPT、Gemini 等支持 MCP（Model Context Protocol）的客户端，通过可控权限安全访问本机文件、终端与桌面。
 
-`v0.3.0` · [![CI](https://github.com/ssesweb/chatgpt-local-control-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ssesweb/chatgpt-local-control-mcp/actions/workflows/ci.yml) · [下载安装包](#下载) · [快速使用](#快速使用) · [CI 与发版](#ci-与自动发版) · [更新日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.3.0)
+`历史存档 v0.3.0` · [前往新版 LocalMCP](https://github.com/ssesweb/local-mcp) · [下载最新版](https://github.com/ssesweb/local-mcp/releases/latest) · [本仓旧版日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.3.0)
 
 <br>
 
@@ -20,9 +28,11 @@
 
 <br>
 
-## 下载
+## 下载（历史存档）
 
-安装包内置 Electron Node 运行时与隧道组件（`ssh` / `cloudflared` / `frpc`），无需额外配置环境。后续版本均由 GitHub Actions 双端自动构建并附带统一 `SHA256SUMS.txt`。
+> 建议直接前往新仓库 **[LocalMCP Releases](https://github.com/ssesweb/local-mcp/releases/latest)** 下载最新版本。以下仅保留本仓最后一版存档：
+
+安装包内置 Electron Node 运行时与隧道组件（`ssh` / `cloudflared` / `frpc`），无需额外配置环境。
 
 | 平台 | 类型 | 版本 | 下载 |
 | :--- | :--- | :--- | :--- |
