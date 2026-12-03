@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test & UI Build (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Syntax check server and desktop scripts
+        run: |
+          node --check src/server.js
+          node --check src/agents/store.js
+          node --check src/agents/providers.js
+          node --check src/agents/hub.js
+          node --check desktop/main.cjs
+          node --check desktop/preload.cjs
+          node --check desktop/runtime-manager.cjs
+          node --check desktop/frp-helper.cjs
+          node --check desktop/release-bins.cjs
+          node --check desktop/build-release.cjs
+          node --check desktop/build-release-mac.cjs
+
+      - name: Run automated test suite
+        run: npm test
+
+      - name: Build desktop renderer UI
+        run: npm run desktop:ui

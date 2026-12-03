@@ -1,0 +1,287 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run only: build installers and upload Actions artifacts without creating or modifying GitHub Release"
+        type: boolean
+        default: true
+      tag:
+        description: "Optional release tag name (used only when dry_run=false; defaults to v<package.json version>)"
+        type: string
+        default: ""
+
+concurrency:
+  group: release-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARED_VERSION: "2026.11.2"
+  RELEASE_FORCE_PINNED_BINS: "1"
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (MSI + Portable ZIP)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run automated tests
+        run: npm test
+
+      - name: Build Windows MSI and Portable ZIP
+        run: npm run desktop:release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify Windows release artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $msiPath = Join-Path "dist-release" "MCP-Local-Control-$ver-win-x64.msi"
+          $zipPath = Join-Path "dist-release" "MCP-Local-Control-$ver-win-x64-portable.zip"
+          $unpackedDir = Join-Path "dist-release" "MCP-Local-Control-$ver-win-x64-portable"
+
+          foreach ($p in @($msiPath, $zipPath)) {
+            if (-not (Test-Path $p)) { throw "Missing expected artifact: $p" }
+            $size = (Get-Item $p).Length
+            if ($size -lt 40MB) { throw "Artifact too small ($size bytes): $p" }
+            Write-Host "OK: $p ($([math]::Round($size / 1MB, 2)) MB)"
+          }
+
+          $cfBin = Join-Path $unpackedDir "resources\bin\cloudflared.exe"
+          $frpcBin = Join-Path $unpackedDir "resources\bin\frpc.exe"
+          & $cfBin --version
+          if ($LASTEXITCODE -ne 0) { throw "Bundled cloudflared.exe failed to run" }
+          & $frpcBin --version
+          if ($LASTEXITCODE -ne 0) { throw "Bundled frpc.exe failed to run" }
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
+          try {
+            $entries = $zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }
+            $required = @(
+              "resources/bin/cloudflared.exe",
+              "resources/bin/frpc.exe",
+              "resources/app/src/server.js",
+              "portable.flag",
+              "MCP本地控制.exe"
+            )
+            foreach ($suffix in $required) {
+              if (-not ($entries | Where-Object { $_.EndsWith("/$suffix") })) {
+                throw "Portable ZIP missing required entry: $suffix"
+              }
+            }
+            foreach ($forbidden in @("GUIDE.md", ".env")) {
+              if ($entries | Where-Object { $_.EndsWith("/$forbidden") }) {
+                throw "Portable ZIP contains forbidden private file: $forbidden"
+              }
+            }
+          } finally {
+            $zip.Dispose()
+          }
+
+          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
+          Copy-Item $msiPath -Destination "release-out/"
+          Copy-Item $zipPath -Destination "release-out/"
+          Get-FileHash "release-out/*" -Algorithm SHA256 | Format-Table -AutoSize
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-out/*
+          retention-days: 14
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS arm64 (DMG)
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run automated tests
+        run: npm test
+
+      - name: Build macOS arm64 DMG
+        run: npm run desktop:release-mac
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify macOS release artifact and bundled binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(node -p "require('./package.json').version")"
+          DMG_PATH="dist-release/MCP-Local-Control-${VER}-mac-arm64.dmg"
+          test -f "$DMG_PATH"
+          SIZE="$(stat -f%z "$DMG_PATH")"
+          if [ "$SIZE" -lt 41943040 ]; then
+            echo "DMG unexpectedly small: $SIZE bytes" >&2
+            exit 1
+          fi
+          echo "OK: $DMG_PATH ($SIZE bytes)"
+
+          APP_DIR="$(find dist-release/mac-arm64 -maxdepth 1 -name '*.app' -type d | head -n 1)"
+          test -n "$APP_DIR"
+          BIN_DIR="$APP_DIR/Contents/Resources/bin"
+          for bin in cloudflared frpc; do
+            test -x "$BIN_DIR/$bin"
+            INFO="$(file "$BIN_DIR/$bin")"
+            echo "$INFO"
+            echo "$INFO" | grep -qi "arm64"
+            "$BIN_DIR/$bin" --version
+          done
+
+          for forbidden in GUIDE.md .env; do
+            if [ -e "$APP_DIR/Contents/Resources/app/$forbidden" ]; then
+              echo "Forbidden private file packaged in macOS app: $forbidden" >&2
+              exit 1
+            fi
+          done
+
+          mkdir -p release-out
+          cp "$DMG_PATH" release-out/
+          shasum -a 256 release-out/*
+
+      - name: Upload macOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-out/*
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Checksums & Publish GitHub Release
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: final-assets
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt and summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(node -p "require('./package.json').version")"
+          EXPECTED=(
+            "MCP-Local-Control-${VER}-win-x64.msi"
+            "MCP-Local-Control-${VER}-win-x64-portable.zip"
+            "MCP-Local-Control-${VER}-mac-arm64.dmg"
+          )
+          for f in "${EXPECTED[@]}"; do
+            test -f "final-assets/$f"
+          done
+
+          (cd final-assets && sha256sum "${EXPECTED[@]}" > SHA256SUMS.txt)
+          cat final-assets/SHA256SUMS.txt
+
+          {
+            echo "## Build & Checksum Summary (v${VER})"
+            echo ""
+            echo "| Artifact | Size | SHA-256 |"
+            echo "| :--- | ---: | :--- |"
+            while read -r hash fname; do
+              bytes="$(stat -c%s "final-assets/$fname")"
+              mb="$(awk "BEGIN { printf \"%.2f MB\", $bytes / 1048576 }")"
+              echo "| \`$fname\` | $mb | \`$hash\` |"
+            done < final-assets/SHA256SUMS.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-all
+          path: final-assets/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish or update GitHub Release
+        if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_VER="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+          elif [ -n "${INPUT_TAG}" ]; then
+            TAG_NAME="${INPUT_TAG}"
+          else
+            TAG_NAME="v${PKG_VER}"
+          fi
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Updating existing release $TAG_NAME..."
+            gh release upload "$TAG_NAME" final-assets/* --clobber
+          else
+            echo "Creating new release $TAG_NAME..."
+            {
+              echo "## ${TAG_NAME}"
+              echo ""
+              node -e '
+                const fs = require("node:fs");
+                try {
+                  const v = JSON.parse(fs.readFileSync("version.json", "utf8"));
+                  if (Array.isArray(v.notes) && v.notes.length) {
+                    for (const line of v.notes) console.log("- " + line);
+                  }
+                } catch {}
+              '
+              echo ""
+              echo "### SHA-256 Checksums"
+              echo '```text'
+              cat final-assets/SHA256SUMS.txt
+              echo '```'
+            } > release-notes.md
+            gh release create "$TAG_NAME" final-assets/* \
+              --title "$TAG_NAME" \
+              --notes-file release-notes.md
+          fi

@@ -4,6 +4,11 @@ const { execFileSync, execSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const rceditMod = require("rcedit");
+const {
+  ensureCloudflaredBinary,
+  ensureReleaseFrpcBinary,
+  resolveWindowsOpenSsh,
+} = require("./release-bins.cjs");
 
 const rcedit = typeof rceditMod === "function" ? rceditMod : rceditMod.rcedit;
 
@@ -32,7 +37,21 @@ async function buildBaseUnpacked(targetDir, { portable }) {
 
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.cpSync(electronDist, targetDir, { recursive: true });
-  fs.renameSync(path.join(targetDir, "electron.exe"), exePath);
+  const rawElectronExe = path.join(targetDir, "electron.exe");
+
+  await rcedit(rawElectronExe, {
+    icon: icoPath,
+    "file-version": `${PKG_VERSION}.0`,
+    "product-version": `${PKG_VERSION}.0`,
+    "version-string": {
+      CompanyName: "QuietPhoenix",
+      FileDescription: "MCP 本地控制",
+      ProductName: "MCP 本地控制",
+      InternalName: "MCPControl",
+      OriginalFilename: `${APP_NAME}.exe`,
+    },
+  });
+  fs.renameSync(rawElectronExe, exePath);
 
   const defaultAsar = path.join(targetDir, "resources", "default_app.asar");
   if (fs.existsSync(defaultAsar)) {
@@ -78,41 +97,35 @@ async function buildBaseUnpacked(targetDir, { portable }) {
   const binDir = path.join(targetDir, "resources", "bin");
   fs.mkdirSync(binDir, { recursive: true });
 
-  const cfSrc = path.join(ROOT_DIR, "node_modules", "cloudflared", "bin", "cloudflared.exe");
+  const cfSrc = await ensureCloudflaredBinary({ rootDir: ROOT_DIR, platform: "win32", arch: "x64" });
   copyFileChecked(cfSrc, path.join(binDir, "cloudflared.exe"));
 
-  const sshSrc = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
-  copyFileChecked(sshSrc, path.join(binDir, "ssh.exe"));
-  for (const meta of ["LICENSE.txt", "NOTICE.txt"]) {
-    const mSrc = path.join("C:\\Windows\\System32\\OpenSSH", meta);
-    if (fs.existsSync(mSrc)) {
-      fs.copyFileSync(mSrc, path.join(binDir, `openssh-${meta}`));
+  const sshInfo = resolveWindowsOpenSsh();
+  if (sshInfo) {
+    copyFileChecked(sshInfo.sshPath, path.join(binDir, "ssh.exe"));
+    for (const meta of ["LICENSE.txt", "NOTICE.txt"]) {
+      const mSrc = path.join(sshInfo.sshDir, meta);
+      if (fs.existsSync(mSrc)) {
+        fs.copyFileSync(mSrc, path.join(binDir, `openssh-${meta}`));
+      }
     }
+  } else {
+    console.warn("[release] Warning: Windows System32 OpenSSH ssh.exe not found; runtime will fall back to PATH.");
   }
 
-  const { resolveFrpcBinary } = require("./frp-helper.cjs");
-  const frpcSrc = resolveFrpcBinary({ dataDir: ROOT_DIR });
-  if (frpcSrc && fs.existsSync(frpcSrc)) {
-    copyFileChecked(frpcSrc, path.join(binDir, "frpc.exe"));
+  const frpcSrc = await ensureReleaseFrpcBinary({ rootDir: ROOT_DIR, platform: "win32", arch: "x64" });
+  copyFileChecked(frpcSrc, path.join(binDir, "frpc.exe"));
+
+  for (const forbidden of ["GUIDE.md", ".env"]) {
+    if (fs.existsSync(path.join(appResDir, forbidden))) {
+      throw new Error(`Refusing to package local private file: ${forbidden}`);
+    }
   }
 
   if (portable) {
     fs.writeFileSync(path.join(targetDir, "portable.flag"), "portable=1\n", "utf8");
     fs.mkdirSync(path.join(targetDir, "data"), { recursive: true });
   }
-
-  await rcedit(exePath, {
-    icon: icoPath,
-    "file-version": `${PKG_VERSION}.0`,
-    "product-version": `${PKG_VERSION}.0`,
-    "version-string": {
-      CompanyName: "QuietPhoenix",
-      FileDescription: "MCP 本地控制",
-      ProductName: "MCP 本地控制",
-      InternalName: "MCPControl",
-      OriginalFilename: `${APP_NAME}.exe`,
-    },
-  });
 }
 
 async function main() {
@@ -135,10 +148,24 @@ async function main() {
   if (fs.existsSync(portableZip)) {
     fs.rmSync(portableZip, { force: true });
   }
-  console.log(`[release] Creating portable zip: ${portableZip}`);
-  execFileSync("tar.exe", ["-a", "-c", "-f", portableZip, "-C", RELEASE_DIR, path.basename(portableDir)], {
-    stdio: "inherit",
-  });
+  console.log(`[release] Creating UTF-8 portable zip: ${portableZip}`);
+  execFileSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory($env:ZIP_SRC, $env:ZIP_DEST, [System.IO.Compression.CompressionLevel]::Optimal, $true, [System.Text.Encoding]::UTF8)",
+    ],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        ZIP_SRC: portableDir,
+        ZIP_DEST: portableZip,
+      },
+    }
+  );
 
   if (!skipMsi) {
     const msiExeBase = "MCP-Local-Control";
