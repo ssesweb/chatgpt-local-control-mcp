@@ -1,32 +1,31 @@
-# MCP Desktop (Windows 桌面主窗口 + 系统托盘一体版)
+# MCP 本地控制（Windows 桌面端）
 
-参考 Frpc-Desktop 架构打造的本地远程控制桌面客户端, 同时提供可视化桌面主面板 (`1050x700`) 与系统托盘常驻守护.
+基于 Electron + React 构建的 Windows 桌面端与系统托盘一体客户端，内置 Node 运行时、`cloudflared`、`frpc` 与 OpenSSH `ssh.exe`，无需手工装环境即可一键建立公网 MCP 连接。
 
 ## 核心特性
 
-1. **桌面主窗口 + 托盘联动**:
-   - 左键单击/双击托盘图标或点击桌面快捷方式直接唤起主窗口 (单实例防多开).
-   - 点击窗口右上角 `X` 自动隐藏到系统托盘, 后台 MCP 服务与隧道不断连.
-   - 支持 `--silent` 开机静默启动到托盘.
-2. **全链路状态监控与自愈**:
-   - 自动无感接管已运行的 `18787` (MCP 后端) 与 `8787` (FRP 兼容网关) 进程.
-   - 支持 **FRP 固定域名网关** (联动检测并一键拉起 `Frpc-Desktop`)、**Cloudflare 临时隧道**、**Cloudflare 固定/令牌隧道**、**仅本机回环** 四种模式.
-   - 内置一键公网端到端 MCP 协议握手自检与延迟测速.
-3. **零重启热更新**:
-   - 写文件 / 命令执行 / 截屏 / 打开应用 / 键鼠自动化开关点按毫秒级热生效, 无需杀进程重启.
-   - 原生文件夹选择器增删 `LOCAL_CONTROL_ROOTS` 白名单目录, 即刻生效.
-   - 一键紧急锁定高危权限 (Kill Switch), 以及窗口内实时编辑 `GUIDE.md`.
-4. **深色实时日志与 AI 调用审计**:
-   - 实时滚动展示 AI 工具调用明细、MCP 后端日志、FRP 网关日志与 Cloudflared 日志, 支持级别计数过滤、关键词高亮与上滚自动暂停跟随.
+1. **桌面主窗口 + 托盘轻量常驻**
+   - 单实例运行，点击关闭按钮默认释放前端窗口内存、保持后台 MCP 服务与公网隧道在线。
+   - 支持 `--silent` 静默启动到系统托盘，随时左键唤起或右键切换连接与退出。
+2. **智能隧道路由与自愈**
+   - 内置 5 条隧道渠道并按优先级自动择优与断线重连：Cloudflare 授权固定域名 -> 自定义 FRP（`frpc`，支持一键导入本机 `Frpc-Desktop` 服务端配置）-> Tunnl.gg -> localhost.run -> Cloudflare Quick。
+   - 建链后自动完成公网端到端健康与鉴权探测。
+3. **热生效权限、目录白名单与跨智能体中枢**
+   - 写入文件、命令执行、截屏、打开应用、键鼠自动化与跨智能体协同（`AG.HUB` / `ALLOW_AGENTS`）开关实时热生效。
+   - 可视化增删 `LOCAL_CONTROL_ROOTS` 白名单目录、自定义设备名称（`MCP_SERVER_NAME`，默认 `Local Control (<主机名>)`）及实时编辑 `GUIDE.md`。
+4. **日志与审计**
+   - 实时查看后端、隧道与工具调用审计日志，连接地址与各类 Token/密钥默认掩码保护。
 
-## 快速安装与启动
+## 安装与打包
 
-在项目根目录先确保已安装依赖 (`npm install`), 然后执行:
+- **推荐使用发布包**：从 [GitHub Releases](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/latest) 下载 `MCP-Local-Control-<version>-win-x64.msi`（数据目录 `%APPDATA%\MCP 本地控制`）或 `MCP-Local-Control-<version>-win-x64-portable.zip`（解压即用，数据保存在同级 `data/`）。
+- **从源码构建发布包**（需 Node.js 22.12+）：
 
-```bat
-cd app\windows
-install.bat
+```powershell
+npm ci
+npm run desktop:release
 ```
 
-该脚本会自动生成高清应用图标、编译无黑框原生启动器 `MCP本地控制.exe`、创建桌面快捷方式并立即打开桌面主界面.
-日常开发或命令行也可直接运行 `npm run desktop`.
+构建脚本会自动拉取缺失的 Electron 运行时、固定版本 `cloudflared` 与 `frpc`，在 `dist-release/` 生成 MSI 与 UTF-8 编码的便携 ZIP。
+
+- **源码模式快速启动**：运行 `npx install-electron && npm run desktop:ui && npm run desktop`，或直接执行本目录的 `install.bat` 生成本地开发快捷启动器。

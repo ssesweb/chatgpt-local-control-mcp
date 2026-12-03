@@ -2,7 +2,7 @@
 
 让 ChatGPT、Gemini 等支持 MCP（Model Context Protocol）的客户端，通过可控权限安全访问本机文件、终端与桌面。
 
-`v0.3.0` · [下载安装包](#下载) · [快速使用](#快速使用) · [更新日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.3.0)
+`v0.3.0` · [![CI](https://github.com/ssesweb/chatgpt-local-control-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ssesweb/chatgpt-local-control-mcp/actions/workflows/ci.yml) · [下载安装包](#下载) · [快速使用](#快速使用) · [CI 与发版](#ci-与自动发版) · [更新日志](https://github.com/ssesweb/chatgpt-local-control-mcp/releases/tag/v0.3.0)
 
 <br>
 
@@ -22,7 +22,7 @@
 
 ## 下载
 
-安装包内置 Node 运行时与隧道组件（`ssh` / `cloudflared` / 按需自动管理 `frpc`），无需额外配置环境。
+安装包内置 Electron Node 运行时与隧道组件（`ssh` / `cloudflared` / `frpc`），无需额外配置环境。后续版本均由 GitHub Actions 双端自动构建并附带统一 `SHA256SUMS.txt`。
 
 | 平台 | 类型 | 版本 | 下载 |
 | :--- | :--- | :--- | :--- |
@@ -56,16 +56,36 @@
 
 ## 从源码运行
 
-需要 Node.js 20+。
+命令行服务需要 Node.js 20+；桌面端开发与打包（Electron 45）需要 Node.js 22.12+。
 
 ```bash
-npm install
+npm ci
+npx install-electron
 npm run desktop:ui
 npm run desktop
 ```
 
-- 仅运行命令行服务：`npm start`（配置项见 `.env.example`）
-- 构建桌面发布包：Windows 执行 `npm run desktop:release`，macOS 执行 `npm run desktop:release-mac`
+- 运行自动化测试：`npm test`（覆盖协议兼容、隧道启动、跨智能体协同与 FRP 配置）
+- 仅运行命令行服务：`npm start`（环境变量见 [`.env.example`](.env.example)）
+- 本地构建桌面发布包：Windows 执行 `npm run desktop:release`，macOS 执行 `npm run desktop:release-mac`（缺 `electron` / `cloudflared` / `frpc` 时自动按固定版本拉取）
+
+<br>
+
+## CI 与自动发版
+
+仓库已接入 GitHub Actions，全程仅使用公开仓库免费的标准托管 Runner（`ubuntu-latest`、`windows-latest`、`macos-15`）：
+
+- **主干 CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：`push` / `PR` 到 `main` 时自动运行 `npm ci`、语法检查、`npm test` 与 `npm run desktop:ui`。
+- **双端打包与发版（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：
+  - 并行在 `windows-latest` 构建 MSI + UTF-8 便携 ZIP、在 `macos-15`（Apple Silicon `arm64`）构建 DMG，自动拉取固定版本 `cloudflared`（`2026.11.2`）与 `frpc`（`v0.72.0`）并做原生可执行自检与隐私文件拦截（禁止打入本地 `GUIDE.md` / `.env`），最后汇总生成 `SHA256SUMS.txt`。
+  - 推送 `v*` 标签自动创建或更新 GitHub Release：
+
+```bash
+git tag v0.3.1
+git push origin v0.3.1
+```
+
+  - 手动验证打包不发版：在 GitHub Actions 页面执行 **Release -> Run workflow**（默认 `dry_run=true`，仅上传 Actions Artifact，不改动 Release）。
 
 <br>
 
